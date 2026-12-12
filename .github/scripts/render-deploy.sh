@@ -11,10 +11,31 @@ WAIT="${WAIT_FOR_DEPLOY:-true}"
 TIMEOUT_SECONDS="${DEPLOY_TIMEOUT_SECONDS:-1200}"
 
 render() {
-  curl -sS --fail-with-body \
-    -H "Authorization: Bearer ${RENDER_API_KEY}" \
-    -H "Accept: application/json" \
-    "$@"
+  local method="$1" url="$2" payload="${3:-}"
+  local response status body
+  local -a args=(-sS -X "${method}"
+    -H "Authorization: Bearer ${RENDER_API_KEY}"
+    -H "Accept: application/json")
+
+  if [ -n "${payload}" ]; then
+    args+=(-H "Content-Type: application/json" -d "${payload}")
+  fi
+
+  if ! response=$(curl "${args[@]}" -w $'\n%{http_code}' "${url}"); then
+    echo "::error::Could not reach Render API (${method} ${url})" >&2
+    return 1
+  fi
+
+  status="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+
+  if [ "${status}" -lt 200 ] || [ "${status}" -ge 300 ]; then
+    echo "::error::Render API ${method} ${url} failed with HTTP ${status}" >&2
+    echo "${body}" >&2
+    return 1
+  fi
+
+  printf '%s' "${body}"
 }
 
 # Build the env var array from whichever secrets are present.
@@ -29,23 +50,31 @@ add_env GROQ_API_KEY "${GROQ_API_KEY:-}"
 add_env SUPABASE_URL "${SUPABASE_URL:-}"
 add_env SUPABASE_KEY "${SUPABASE_KEY:-}"
 
+echo "Checking Render API key..."
+render GET "${API}/owners?limit=1" >/dev/null
+
 SERVICE_ID="${RENDER_SERVICE_ID:-}"
 
 if [ -z "${SERVICE_ID}" ]; then
   echo "Looking up Render service '${NAME}'..."
-  SERVICES=$(render "${API}/services?name=${NAME}&limit=100")
+  SERVICES=$(render GET "${API}/services?name=${NAME}&limit=100")
   SERVICE_ID=$(jq -r --arg n "${NAME}" \
     '[.[] | (.service // .) | select(.name == $n)][0].id // empty' <<<"${SERVICES}")
 fi
 
 if [ -z "${SERVICE_ID}" ]; then
   echo "Service not found, creating '${NAME}'..."
-  OWNERS=$(render "${API}/owners?limit=20")
-  OWNER_ID=$(jq -r '.[0].owner.id // .[0].id // empty' <<<"${OWNERS}")
+  OWNER_ID="${RENDER_OWNER_ID:-}"
+  if [ -z "${OWNER_ID}" ]; then
+    OWNERS=$(render GET "${API}/owners?limit=20")
+    OWNER_ID=$(jq -r '.[0].owner.id // .[0].id // empty' <<<"${OWNERS}")
+    OWNER_NAME=$(jq -r '.[0].owner.name // .[0].name // empty' <<<"${OWNERS}")
+  fi
   if [ -z "${OWNER_ID}" ]; then
     echo "::error::Could not determine Render workspace/owner id."
     exit 1
   fi
+  echo "Using Render workspace ${OWNER_NAME:-$OWNER_ID} (${OWNER_ID})."
 
   PAYLOAD=$(jq -n \
     --arg name "${NAME}" \
@@ -74,8 +103,11 @@ if [ -z "${SERVICE_ID}" ]; then
       }
     }')
 
-  CREATED=$(render -X POST "${API}/services" \
-    -H "Content-Type: application/json" -d "${PAYLOAD}")
+  if ! CREATED=$(render POST "${API}/services" "${PAYLOAD}"); then
+    echo "::error::Could not create the Render service."
+    echo "::error::If the error mentions the repo, install Render's GitHub App on ${REPO} (or make the repo public)."
+    exit 1
+  fi
   SERVICE_ID=$(jq -r '.service.id // .id // empty' <<<"${CREATED}")
   SERVICE_URL=$(jq -r '.service.serviceDetails.url // .serviceDetails.url // empty' <<<"${CREATED}")
   if [ -z "${SERVICE_ID}" ]; then
@@ -86,10 +118,9 @@ if [ -z "${SERVICE_ID}" ]; then
   echo "Created service ${SERVICE_ID}."
 else
   echo "Service ${SERVICE_ID} already exists, syncing environment variables..."
-  render -X PUT "${API}/services/${SERVICE_ID}/env-vars" \
-    -H "Content-Type: application/json" -d "${ENV_JSON}" >/dev/null
+  render PUT "${API}/services/${SERVICE_ID}/env-vars" "${ENV_JSON}" >/dev/null
 
-  DETAILS=$(render "${API}/services/${SERVICE_ID}")
+  DETAILS=$(render GET "${API}/services/${SERVICE_ID}")
   SERVICE_URL=$(jq -r '.serviceDetails.url // .service.serviceDetails.url // empty' <<<"${DETAILS}")
 fi
 
@@ -98,12 +129,10 @@ SERVICE_URL="${SERVICE_URL:-https://${NAME}.onrender.com}"
 echo "Triggering deploy for ${SERVICE_ID} at ${SERVICE_URL}..."
 DEPLOY_BODY=$(jq -n --arg sha "${GITHUB_SHA:-}" \
   '{clearCache: "do_not_clear"} + (if $sha == "" then {} else {commitId: $sha} end)')
-if ! DEPLOY=$(render -X POST "${API}/services/${SERVICE_ID}/deploys" \
-  -H "Content-Type: application/json" -d "${DEPLOY_BODY}" 2>&1); then
+if ! DEPLOY=$(render POST "${API}/services/${SERVICE_ID}/deploys" "${DEPLOY_BODY}" 2>&1); then
   echo "::warning::Pinned-commit deploy failed, retrying with the latest commit on ${BRANCH}..."
   echo "${DEPLOY}"
-  DEPLOY=$(render -X POST "${API}/services/${SERVICE_ID}/deploys" \
-    -H "Content-Type: application/json" -d '{"clearCache":"do_not_clear"}')
+  DEPLOY=$(render POST "${API}/services/${SERVICE_ID}/deploys" '{"clearCache":"do_not_clear"}')
 fi
 DEPLOY_ID=$(jq -r '.id // empty' <<<"${DEPLOY}")
 
@@ -111,7 +140,7 @@ if [ -n "${DEPLOY_ID}" ] && [ "${WAIT}" = "true" ]; then
   echo "Waiting for deploy ${DEPLOY_ID}..."
   deadline=$((SECONDS + TIMEOUT_SECONDS))
   while [ "${SECONDS}" -lt "${deadline}" ]; do
-    STATUS=$(render "${API}/services/${SERVICE_ID}/deploys/${DEPLOY_ID}" | jq -r '.status // empty')
+    STATUS=$(render GET "${API}/services/${SERVICE_ID}/deploys/${DEPLOY_ID}" | jq -r '.status // empty')
     echo "  status: ${STATUS:-unknown}"
     case "${STATUS}" in
       live)

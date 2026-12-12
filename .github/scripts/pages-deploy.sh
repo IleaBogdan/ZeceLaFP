@@ -7,7 +7,7 @@ API="https://api.cloudflare.com/client/v4"
 PROJECT="${PAGES_PROJECT_NAME:-zecelafp}"
 BRANCH="${DEPLOY_BRANCH:-master}"
 ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-}" 
-COMPAT_DATE="${PAGES_COMPATIBILITY_DATE:-2025-09-23}"
+COMPAT_DATE="${PAGES_COMPATIBILITY_DATE:-2026-08-04}"
 
 cf() {
   curl -sS \
@@ -92,6 +92,12 @@ npm ci --no-audit --no-fund
 npm install --no-save --package-lock=false --no-audit --no-fund \
   @opennextjs/cloudflare@latest wrangler@latest
 
+echo "Toolchain: node $(node -v), next $(node -p "require('./package.json').dependencies.next"), opennext $(node -p "require('@opennextjs/cloudflare/package.json').version")"
+
+# Force webpack. Turbopack output is the source of several OpenNext runtime
+# crashes (Error 1101), so use the bundler the adapter is tested against.
+npm pkg set scripts.build="next build --webpack"
+
 echo "Building Next.js app with the OpenNext Cloudflare adapter..."
 cat > wrangler.jsonc <<JSON
 {
@@ -106,8 +112,9 @@ cat > wrangler.jsonc <<JSON
   }
 }
 JSON
-npx opennextjs-cloudflare build
+CF_PAGES=1 npx opennextjs-cloudflare build
 rm -f wrangler.jsonc
+git checkout -- package.json 2>/dev/null || true
 
 echo "Preparing Cloudflare Pages advanced-mode output..."
 cp .open-next/worker.js .open-next/_worker.js
@@ -147,3 +154,21 @@ CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" \
   npx wrangler pages deploy .open-next \
     --project-name "${PROJECT}" \
     --branch "${BRANCH}"
+
+SITE_URL="https://${PROJECT}.pages.dev"
+echo "Smoke testing ${SITE_URL} ..."
+CODE="000"
+for attempt in 1 2 3 4 5 6; do
+  CODE=$(curl -sS -o /tmp/pages-smoke.html -w '%{http_code}' "${SITE_URL}/" || true)
+  echo "  attempt ${attempt}: HTTP ${CODE}"
+  [ "${CODE}" = "200" ] && break
+  sleep 5
+done
+
+if [ "${CODE}" != "200" ]; then
+  echo "::error::${SITE_URL} returned HTTP ${CODE} after deployment."
+  echo "::error::Inspect the runtime exception with: npx wrangler pages deployment tail --project-name ${PROJECT}"
+  head -c 500 /tmp/pages-smoke.html || true
+  exit 1
+fi
+echo "Frontend is live at ${SITE_URL}"
