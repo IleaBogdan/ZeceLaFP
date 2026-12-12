@@ -9,6 +9,7 @@ const routes: Record<string, { method: string; backend: string }> = {
   prompt: { method: "POST", backend: "/prompt" },
   "documents/extract": { method: "POST", backend: "/documents/extract" },
   "mentor/review": { method: "POST", backend: "/mentor/review" },
+  "mentor/discuss": { method: "POST", backend: "/mentor/discuss" },
   zip_prompt: { method: "POST", backend: "/zip_prompt" },
 };
 
@@ -67,7 +68,7 @@ async function relay(
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(
-        route.backend.includes("prompt") || key === "documents/extract" ? 120_000 : key === "mentor/review" ? 45_000 : 15_000,
+        route.backend.includes("prompt") || key === "documents/extract" ? 120_000 : key.startsWith("mentor/") ? 45_000 : 15_000,
       ),
     });
     const responseHeaders = new Headers({

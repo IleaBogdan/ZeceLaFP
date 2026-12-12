@@ -4,6 +4,7 @@ from app import app
 import login
 import ai
 import documents
+import mentor
 import db
 
 @app.route('/')
