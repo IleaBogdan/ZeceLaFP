@@ -3,11 +3,14 @@
 import Image from "next/image";
 import { useEffect, useRef, useState, type PointerEvent, type KeyboardEvent } from "react";
 import type { useMentor } from "./use-mentor";
+import { MentorDiscussion } from "./mentor-discussion";
 
-export function Mentor({ mentor, hasHomework, hasCode, onGoToLine }: {
+export function Mentor({ mentor, hasHomework, hasCode, code, homework, onGoToLine }: {
   mentor: ReturnType<typeof useMentor>;
   hasHomework: boolean;
   hasCode: boolean;
+  code: string;
+  homework: string;
   onGoToLine: (line: number) => void;
 }) {
   const [revealed, setRevealed] = useState(-1);
@@ -90,19 +93,19 @@ export function Mentor({ mentor, hasHomework, hasCode, onGoToLine }: {
     : "Take your time. I’ll check your progress at the next review.");
 
   return <aside ref={floating} className="mentor-floating" aria-label="Programming mentor" data-avatar={avatar} data-dragging={dragging}>
-    {expanded && <div className="mentor-bubble" id="mentor-bubble">
+    <div className="mentor-bubble" id="mentor-bubble" hidden={!expanded}>
       <header><strong>{label}</strong><div className="mentor-header-actions">
         <button className="mentor-options-button" aria-label="Mentor options" title="Mentor options" aria-expanded={optionsOpen}
           aria-controls="mentor-options" onClick={() => setOptionsOpen(!optionsOpen)}>⚙</button>
         <button className="mentor-dismiss" aria-label="Collapse mentor" onClick={() => setExpanded(false)}>−</button>
       </div></header>
-      <div role="status" aria-live="polite" aria-atomic="true"><p>{message}</p></div>
+      {complete && review ? <MentorDiscussion key={review.revision} code={code} homework={homework} />
+        : <div role="status" aria-live="polite" aria-atomic="true"><p>{message}</p></div>}
       {!!review?.lines.length && <div className="mentor-lines" aria-label="Lines to check">
         {review.lines.map((line) => <button key={line} onClick={() => onGoToLine(line)}>Line {line} ↗</button>)}
       </div>}
       {needsHint ? <button className="button mentor-hint" onClick={() => { setRevealed(review.revision); setAcknowledged(-1); }}>Give me a hint</button>
         : showFeedback && !complete && <button className="text-button mentor-understood" onClick={() => setAcknowledged(review.revision)}>Got it</button>}
-      {complete && <p className="mentor-complete-note">Reviews stopped. Edit your code to start again.</p>}
       {optionsOpen && <div className="mentor-controls" id="mentor-options">
         <label htmlFor="mentor-interval">Review every <strong>{mentor.interval}s</strong></label>
         <input id="mentor-interval" type="range" min="5" max="60" step="5" value={mentor.interval}
@@ -110,7 +113,7 @@ export function Mentor({ mentor, hasHomework, hasCode, onGoToLine }: {
         <div className="mentor-timing"><span>{complete ? "Waiting for changes" : mentor.paused ? "Paused" : phase === "reviewing" ? "Checking…" : !hasHomework || !hasCode ? "Waiting for your code" : `Next check in ${seconds}s`}</span>
           {!complete && <button onClick={() => mentor.setPaused(!mentor.paused)}>{mentor.paused ? "Resume" : "Pause"}</button>}</div>
       </div>}
-    </div>}
+    </div>
     <div className="mentor-character-wrap">
       <button className="mentor-drag-handle" aria-label="Move mentor up or down" title="Drag up or down, or use the arrow keys"
         onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}

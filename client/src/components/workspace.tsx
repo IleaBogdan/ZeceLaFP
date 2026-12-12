@@ -109,7 +109,7 @@ export function Workspace({ email }: { email: string }) {
             <span>Ln {cursor.line}, Col {cursor.column}</span></footer>
         </div>
       </section>
-      <Mentor mentor={mentor} hasHomework={Boolean(homework.trim())} hasCode={Boolean(code.trim())} onGoToLine={goToLine} />
+      <Mentor mentor={mentor} hasHomework={Boolean(homework.trim())} hasCode={Boolean(code.trim())} code={code} homework={homework} onGoToLine={goToLine} />
     </div>
   </main>;
 }
