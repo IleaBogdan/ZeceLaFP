@@ -125,7 +125,7 @@ else
   DETAILS=$(render GET "${API}/services/${SERVICE_ID}")
   SERVICE_URL=$(jq -r '.serviceDetails.url // .service.serviceDetails.url // empty' <<<"${DETAILS}")
   render PATCH "${API}/services/${SERVICE_ID}" \
-    '{"serviceDetails":{"healthCheckPath":"/health"}}' >/dev/null \
+    '{"autoDeployTrigger":"off","serviceDetails":{"healthCheckPath":"/health"}}' >/dev/null \
     || echo "::warning::Could not update the Render health check path to /health."
 fi
 
@@ -139,9 +139,31 @@ if ! DEPLOY=$(render POST "${API}/services/${SERVICE_ID}/deploys" "${DEPLOY_BODY
   echo "${DEPLOY}"
   DEPLOY=$(render POST "${API}/services/${SERVICE_ID}/deploys" '{"clearCache":"do_not_clear"}')
 fi
-DEPLOY_ID=$(jq -r '.id // empty' <<<"${DEPLOY}")
+DEPLOY_ID=$(jq -r '.id // empty' <<<"${DEPLOY}" 2>/dev/null || true)
 
-if [ -n "${DEPLOY_ID}" ] && [ "${WAIT}" = "true" ]; then
+if [ -z "${DEPLOY_ID}" ] && [ "${WAIT}" = "true" ]; then
+  echo "Render queued the deploy without returning an id; locating it..."
+  deadline=$((SECONDS + 90))
+  while [ -z "${DEPLOY_ID}" ] && [ "${SECONDS}" -lt "${deadline}" ]; do
+    LIST=$(render GET "${API}/services/${SERVICE_ID}/deploys?limit=10")
+    if [ -n "${GITHUB_SHA:-}" ]; then
+      DEPLOY_ID=$(jq -r --arg sha "${GITHUB_SHA}" \
+        '[.[] | .deploy | select(.commit.id == $sha)][0].id // empty' <<<"${LIST}")
+    fi
+    if [ -z "${DEPLOY_ID}" ]; then
+      DEPLOY_ID=$(jq -r \
+        '[.[] | .deploy | select(.status == "queued" or .status == "created" or .status == "build_in_progress" or .status == "update_in_progress")][0].id // empty' <<<"${LIST}")
+    fi
+    [ -n "${DEPLOY_ID}" ] || sleep 3
+  done
+fi
+
+if [ -z "${DEPLOY_ID}" ]; then
+  echo "::error::Render did not return a deploy id and no active deploy was found."
+  exit 1
+fi
+
+if [ "${WAIT}" = "true" ]; then
   echo "Waiting for deploy ${DEPLOY_ID}..."
   deadline=$((SECONDS + TIMEOUT_SECONDS))
   while [ "${SECONDS}" -lt "${deadline}" ]; do
