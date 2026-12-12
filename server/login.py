@@ -10,7 +10,7 @@ from app import app
 
 ACCESS_COOKIE = "zecelafp_access"
 REFRESH_COOKIE = "zecelafp_refresh"
-PUBLIC_ENDPOINTS = {"login", "register", "logout"}
+PUBLIC_ENDPOINTS = {"login", "register", "logout", "health"}
 
 
 def auth_client():
@@ -52,6 +52,9 @@ def unauthorized():
 def expected_origin():
     origin = app.config["APP_ORIGIN"].rstrip("/")
     allowed = {origin}
+    for extra in os.environ.get("APP_ORIGIN_EXTRA", "").split(","):
+        if extra.strip():
+            allowed.add(extra.strip().rstrip("/"))
     parsed = urlsplit(origin)
     # Permit the two equivalent local development URLs, on the same port only.
     if parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}:
@@ -127,10 +130,10 @@ def provider_error(error):
     code = getattr(error, "code", "")
     if int(error.status) == 429:
         return jsonify(error="Too many attempts. Please try again later."), 429
-    if code == "email_not_confirmed":
-        return jsonify(error="Confirm your email before signing in."), 401
     if code == "invalid_credentials":
         return jsonify(error="Incorrect email or password."), 401
+    if code in {"email_exists", "user_already_exists"}:
+        return jsonify(error="An account with this email already exists."), 409
     if int(error.status) >= 500:
         return unavailable()
     return jsonify(error="Unable to authenticate. Check your details and try again."), 400
@@ -159,13 +162,18 @@ def register():
     if values is None:
         return jsonify(error="A valid email and a password of at least 8 characters are required."), 400
     try:
-        result = auth_client().auth.sign_up({**values, "options": {
-            "email_redirect_to": app.config["APP_ORIGIN"].rstrip("/") + "/?confirmed=1",
-        }})
+        created = auth_client().auth.admin.create_user({
+            "email": values["email"],
+            "password": values["password"],
+            "email_confirm": True,
+        })
+        if not valid_user(created.user):
+            return unavailable()
+        result = auth_client().auth.sign_in_with_password(values)
         if result.session and valid_user(result.user):
             g.auth_session = result.session
             return jsonify(authenticated=True, user=user_json(result.user)), 201
-        return jsonify(authenticated=False, message="Check your email to confirm your account, then sign in."), 202
+        return unavailable()
     except AuthApiError as error:
         return provider_error(error)
     except (AuthRetryableError, httpx.HTTPError, KeyError, ValueError):

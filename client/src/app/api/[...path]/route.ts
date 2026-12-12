@@ -64,7 +64,7 @@ async function relay(
       headers,
       body,
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(
         route.backend.includes("prompt") || key === "documents/extract" ? 120_000 : 15_000,
       ),
