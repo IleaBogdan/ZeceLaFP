@@ -2,8 +2,10 @@ from flask import request, jsonify
 from groq import Groq
 from app import app
 import db
+import io
 import os
 import uuid
+import zipfile
 
 
 @app.route("/new_chat", methods=["GET"])
@@ -28,6 +30,29 @@ def prompt():
     if client is None:
         return jsonify({"error": "unknown chat_id, call /new_chat first"}), 404
     return jsonify({"response": ask_ai(client, user_prompt)})
+
+
+@app.route("/zip_prompt", methods=["POST"])
+def zip_prompt_route():
+    user_id = request.form.get("user_id")
+    zip_file = request.files.get("zip")
+    if not user_id or zip_file is None:
+        return jsonify({"error": "user_id and zip are required"}), 400
+    return jsonify(zip_prompt(zip_file, user_id))
+
+
+def zip_prompt(zip_file, user_id):
+    client = init_ai_connection()
+    chat_id = str(uuid.uuid4())
+    db.store_ai(user_id, chat_id, client)
+    results = []
+    with zipfile.ZipFile(io.BytesIO(zip_file.read())) as archive:
+        for name in archive.namelist():
+            if name.endswith("/"):
+                continue
+            text = archive.read(name).decode("utf-8", errors="replace")
+            results.append({"file": name, "response": ask_ai(client, text)})
+    return {"chat_id": chat_id, "results": results}
 
 
 def init_ai_connection():
