@@ -38,7 +38,7 @@ class AuthenticationTests(unittest.TestCase):
     def test_all_backend_routes_are_private_by_default(self):
         for path, method in (("/", "GET"), ("/foo", "GET"), ("/auth/me", "GET"),
                              ("/new_chat", "POST"), ("/prompt", "POST"), ("/zip_prompt", "POST"),
-                             ("/future-route", "GET")):
+                             ("/mentor/review", "POST"), ("/future-route", "GET")):
             with self.subTest(path=path):
                 response = self.client.open(path, method=method, headers=self.origin)
                 self.assertEqual(response.status_code, 401)
@@ -110,18 +110,16 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.client.get_cookie(login.REFRESH_COOKIE).value, "valid-refresh")
 
-    def test_email_confirmation_does_not_create_session(self):
-        self.provider.auth.sign_up.return_value = SimpleNamespace(user=self.user, session=None)
-        response = self.client.post("/register", headers=self.origin, json={"email": self.user.email, "password": "password123"})
-        self.assertEqual(response.status_code, 202)
-        self.assertFalse(response.json["authenticated"])
-        self.assertEqual(response.headers.getlist("Set-Cookie"), [])
-
-    def test_signup_without_email_confirmation_signs_in(self):
-        self.provider.auth.sign_up.return_value = SimpleNamespace(user=self.user, session=self.session)
+    def test_signup_creates_confirmed_user_and_signs_in(self):
+        self.provider.auth.admin.create_user.return_value = SimpleNamespace(user=self.user)
         response = self.client.post("/register", headers=self.origin, json={"email": self.user.email, "password": "password123"})
         self.assertEqual(response.status_code, 201)
         self.assertTrue(response.json["authenticated"])
+        self.provider.auth.admin.create_user.assert_called_once_with({
+            "email": self.user.email,
+            "password": "password123",
+            "email_confirm": True,
+        })
 
     def test_anonymous_supabase_user_does_not_unlock_the_app(self):
         self.signed_in()
