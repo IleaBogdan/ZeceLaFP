@@ -48,6 +48,8 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PAGES_PROJECT_NAME: ${{ vars.PAGES_PROJECT_NAME || 'zecelafp' }}
+      CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN || 'zecelafp.ileab.com' }}
+      CUSTOM_DOMAIN_ZONE: ${{ vars.CUSTOM_DOMAIN_ZONE || 'ileab.com' }}
       DEPLOY_BRANCH: master
       BACKEND_URL: ${{ needs.backend.outputs.url || vars.BACKEND_URL || 'https://zecelafp-api.onrender.com' }}
     steps:

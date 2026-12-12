@@ -155,6 +155,82 @@ CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" \
     --project-name "${PROJECT}" \
     --branch "${BRANCH}"
 
+ensure_custom_domain() {
+  local domain="${CUSTOM_DOMAIN:-}"
+  [ -z "${domain}" ] && return 0
+
+  local zone="${CUSTOM_DOMAIN_ZONE:-}"
+  [ -z "${zone}" ] && zone="${domain#*.}"
+
+  echo "Attaching custom domain ${domain} (zone ${zone}) to Pages project ${PROJECT}..."
+  local code
+  code=$(curl -sS -o /tmp/pages-domain.json -w '%{http_code}' \
+    -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+    -H "Content-Type: application/json" \
+    -X POST "${API}/accounts/${ACCOUNT_ID}/pages/projects/${PROJECT}/domains" \
+    -d "$(jq -n --arg name "${domain}" '{name:$name}')")
+  if [ "${code}" = "200" ]; then
+    echo "Custom domain attached to Pages."
+  elif grep -qi "already" /tmp/pages-domain.json 2>/dev/null; then
+    echo "Custom domain already attached to Pages."
+  else
+    echo "::warning::Could not attach ${domain} (HTTP ${code}): $(jq -c '.errors // .' /tmp/pages-domain.json 2>/dev/null || cat /tmp/pages-domain.json)"
+  fi
+
+  local zone_id
+  zone_id=$(cf "${API}/zones?name=${zone}&account.id=${ACCOUNT_ID}" | jq -r '.result[0].id // empty')
+  if [ -z "${zone_id}" ]; then
+    zone_id=$(cf "${API}/zones?name=${zone}" | jq -r '.result[0].id // empty')
+  fi
+  if [ -z "${zone_id}" ]; then
+    echo "::warning::Zone ${zone} not found in this account. Add a proxied CNAME ${domain} -> ${PROJECT}.pages.dev manually."
+    return 0
+  fi
+
+  local target
+  target=$(cf "${API}/accounts/${ACCOUNT_ID}/pages/projects/${PROJECT}" | jq -r '.result.subdomain // empty')
+  [ -z "${target}" ] && target="${PROJECT}.pages.dev"
+
+  local record_id
+  record_id=$(cf "${API}/zones/${zone_id}/dns_records?name=${domain}" | jq -r '.result[0].id // empty')
+  local dns_body
+  dns_body=$(jq -n --arg name "${domain}" --arg target "${target}" '{
+    type: "CNAME", name: $name, content: $target, proxied: true, ttl: 1
+  }')
+  if [ -n "${record_id}" ]; then
+    echo "Updating CNAME ${domain} -> ${target}..."
+    RESP=$(cf -X PATCH "${API}/zones/${zone_id}/dns_records/${record_id}" -d "${dns_body}")
+  else
+    echo "Creating CNAME ${domain} -> ${target}..."
+    RESP=$(cf -X POST "${API}/zones/${zone_id}/dns_records" -d "${dns_body}")
+  fi
+  if ! jq -e '.success == true' >/dev/null 2>&1 <<<"${RESP}"; then
+    echo "::warning::Failed to write DNS record for ${domain}: $(jq -c '.errors // .' <<<"${RESP}")"
+    return 0
+  fi
+
+  local status="" attempt
+  for attempt in $(seq 1 20); do
+    status=$(cf "${API}/accounts/${ACCOUNT_ID}/pages/projects/${PROJECT}/domains/${domain}" | jq -r '.result.status // empty')
+    echo "  domain status: ${status:-unknown}"
+    [ "${status}" = "active" ] && break
+    sleep 15
+  done
+
+  local http="000"
+  for attempt in $(seq 1 12); do
+    http=$(curl -sS -o /dev/null -w '%{http_code}' "https://${domain}/" || true)
+    echo "  https://${domain}/ -> HTTP ${http}"
+    [ "${http}" = "200" ] && break
+    sleep 10
+  done
+  if [ "${http}" != "200" ]; then
+    echo "::warning::https://${domain}/ is not ready yet (HTTP ${http}); DNS/certificate may still be provisioning."
+  else
+    echo "Custom domain is live at https://${domain}"
+  fi
+}
+
 SITE_URL="https://${PROJECT}.pages.dev"
 echo "Smoke testing ${SITE_URL} ..."
 CODE="000"
@@ -172,3 +248,5 @@ if [ "${CODE}" != "200" ]; then
   exit 1
 fi
 echo "Frontend is live at ${SITE_URL}"
+
+ensure_custom_domain
