@@ -18,7 +18,8 @@ async function test_post(path = "/prompt", body = {}) {
 
 async function main() {
     // await test_get("/new_chat?user_id=u");
-    await test_post("/prompt", { chat_id: "84986499-2ac5-4c09-ae85-4720177237ce", prompt: "give me a simple code for hello world in python" });
+    // await test_post("/prompt", { chat_id: "84986499-2ac5-4c09-ae85-4720177237ce", prompt: "give me a simple code for hello world in python" });
+    await test_post("/register",body={username:"test",password:"parola"});
 }
 
 main();
