@@ -42,7 +42,15 @@ async function relay(
 ) {
   const { path } = await context.params;
   const key = path.join("/");
-  const route = Object.hasOwn(routes, key) ? routes[key] : undefined;
+  const labPath = /^labs(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/(?:homework|file|runs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/file))?)?$/i.test(key);
+  const labMethods = key === "labs" ? ["GET", "POST"] : key.endsWith("/homework") ? ["POST"]
+    : key.endsWith("/file") ? ["GET"] : ["GET", "PUT"];
+  if (labPath && !labMethods.includes(request.method)) {
+    return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: labMethods.join(", ") } });
+  }
+  const route = labPath ? { method: request.method, backend: `/${key}` }
+    : Object.hasOwn(routes, key) ? routes[key] : undefined;
+  const upload = key === "documents/extract" || labPath && key.endsWith("/homework");
   if (!route) return Response.json({ error: "Not found" }, { status: 404 });
   if (route.method !== request.method) {
     return Response.json(
@@ -59,7 +67,7 @@ async function relay(
   }
   try {
     const body = request.method === "GET" ? undefined
-      : key === "documents/extract" ? await readUpload(request) : await request.arrayBuffer();
+      : await readUpload(request);
     if (body === null) return Response.json({ error: "Choose a file of 20 MB or less." }, { status: 413, headers: { "Cache-Control": "no-store" } });
     const upstream = await fetch(backendUrl(route.backend), {
       method: route.method,
@@ -68,7 +76,7 @@ async function relay(
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(
-        route.backend.includes("prompt") || key === "documents/extract" ? 120_000 : key.startsWith("mentor/") ? 45_000 : 15_000,
+        route.backend.includes("prompt") || upload ? 120_000 : key.startsWith("mentor/") ? 45_000 : labPath ? 30_000 : 15_000,
       ),
     });
     const responseHeaders = new Headers({
@@ -78,6 +86,12 @@ async function relay(
     copySessionCookies(upstream, responseHeaders);
     const retryAfter = upstream.headers.get("retry-after");
     if (retryAfter) responseHeaders.set("Retry-After", retryAfter);
+    if (labPath && key.endsWith("/file") && upstream.ok) {
+      responseHeaders.set("Content-Type", upstream.headers.get("content-type") || "application/octet-stream");
+      responseHeaders.set("Content-Disposition", upstream.headers.get("content-disposition") || "attachment");
+      responseHeaders.set("X-Content-Type-Options", "nosniff");
+      return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+    }
     // Do not leak a Flask debug/error page through the public frontend.
     const responseBody = upstream.headers
       .get("content-type")
