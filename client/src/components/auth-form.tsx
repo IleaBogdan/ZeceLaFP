@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useSearchParams } from "next/navigation";
 
 function destination() {
   const next = new URLSearchParams(window.location.search).get("next");
@@ -15,8 +14,6 @@ function destination() {
 }
 
 export function AuthForm({ initialMode = "login" }: { initialMode?: "login" | "register" }) {
-  const searchParams = useSearchParams();
-  const confirmation = searchParams.get("confirmation");
   const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -41,9 +38,7 @@ export function AuthForm({ initialMode = "login" }: { initialMode?: "login" | "r
       } else if (data.authenticated) {
         window.location.assign(destination());
       } else {
-        setMessage(data.message ?? "The server did not create an authenticated session. Please contact your project administrator.");
-        setMode("login");
-        form.reset();
+        setError("The server did not create an authenticated session. Please try again.");
       }
     } catch {
       setError("Could not reach the server. Please try again.");
@@ -64,7 +59,6 @@ export function AuthForm({ initialMode = "login" }: { initialMode?: "login" | "r
         <label className="remember-me"><input type="checkbox" name="remember" disabled title="Session duration is currently managed by the server" />Keep me signed in</label>
         {error && <p role="alert" className="form-error">{error}</p>}
         {message && <p role="status" className="form-message">{message}</p>}
-        {!error && !message && (confirmation || searchParams.has("confirmed")) && <p role="status" className="form-message">{confirmation === "error" ? "The confirmation link is invalid or expired. Please try again." : "After confirming your email, sign in to continue."}</p>}
         <button disabled={pending} className="button primary auth-submit">{pending ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</button>
       </form>
       <p className="auth-switch">{mode === "login" ? "New to ZeceLaFP?" : "Already have an account?"} <button type="button" disabled={pending} onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); setMessage(""); }}>{mode === "login" ? "Create an account" : "Sign in"}</button></p>
