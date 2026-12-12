@@ -51,7 +51,6 @@ export function AuthForm({ initialMode = "login" }: { initialMode?: "login" | "r
         <section className="auth-form">
             <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
             <p className="auth-description">{mode === "login" ? "Sign in to continue your learning." : "Start learning, one line at a time."}</p>
-            <button className="button google-button" onClick={() => setMessage("Google sign-in is not available yet. Please use your email and password.")}>Continue with Google</button>
             <div className="auth-divider"><span>or</span></div>
             <form onSubmit={submit}>
                 <div className="auth-field"><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="email" placeholder="you@university.edu" required maxLength={254} /></div>
