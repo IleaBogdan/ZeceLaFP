@@ -42,12 +42,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: backend
+    # Keep deploying the UI even if the Render step fails/skips.
+    if: always()
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PAGES_PROJECT_NAME: ${{ vars.PAGES_PROJECT_NAME || 'zecelafp' }}
       DEPLOY_BRANCH: master
-      BACKEND_URL: ${{ needs.backend.outputs.url }}
+      BACKEND_URL: ${{ needs.backend.outputs.url || vars.BACKEND_URL || 'https://zecelafp-api.onrender.com' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
