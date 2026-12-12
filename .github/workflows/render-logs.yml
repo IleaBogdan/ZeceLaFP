@@ -1,0 +1,57 @@
+name: Render logs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+    steps:
+      - name: Fetch Render deploy details and logs
+        run: |
+          set -euo pipefail
+          API=https://api.render.com/v1
+          SERVICE=srv-dcen70g473hc738hpec0
+          DEPLOY=dep-dceoa56k1f9s73avje7g
+          auth=(-H "Authorization: Bearer ${RENDER_API_KEY}" -H "Accept: application/json")
+
+          echo "=== service ==="
+          curl -sS "${auth[@]}" "${API}/services/${SERVICE}" | jq '{
+            name: .service.name,
+            branch: .service.branch,
+            autoDeploy: .service.autoDeploy,
+            suspended: .service.suspended,
+            rootDir: .service.rootDir,
+            healthCheckPath: .service.serviceDetails.healthCheckPath,
+            startCommand: .service.serviceDetails.envSpecificDetails.startCommand,
+            buildCommand: .service.serviceDetails.envSpecificDetails.buildCommand,
+            url: .service.serviceDetails.url
+          }'
+
+          echo "=== deploy ${DEPLOY} ==="
+          curl -sS "${auth[@]}" "${API}/services/${SERVICE}/deploys/${DEPLOY}" | jq '.'
+
+          echo "=== recent deploys ==="
+          curl -sS "${auth[@]}" "${API}/services/${SERVICE}/deploys?limit=5" \
+            | jq -r '.[] | [.deploy.id, .deploy.status, .deploy.commit.id, .deploy.finishedAt] | @tsv'
+
+          OWNER=$(curl -sS "${auth[@]}" "${API}/owners?limit=1" | jq -r '.[0].owner.id // .[0].id')
+          echo "=== owner ${OWNER} ==="
+          BUILD=$(curl -sS "${auth[@]}" "${API}/services/${SERVICE}/deploys/${DEPLOY}" | jq -r '.buildId // empty')
+          echo "build=${BUILD}"
+
+          echo "=== logs 17:30-17:55Z ==="
+          QUERY="ownerId=${OWNER}&resource=${SERVICE}&limit=100&direction=forward&startTime=2026-12-12T17:30:00Z&endTime=2026-12-12T17:55:00Z"
+          if [ -n "${BUILD}" ]; then
+            QUERY="${QUERY}&build=${BUILD}"
+          fi
+          RESP=$(curl -sS "${auth[@]}" "${API}/logs?${QUERY}")
+          echo "${RESP}" | jq -r '.logs[]? | "\(.timestamp) [\(.type // "?")] \(.message)"' | tail -200
+          echo "--- raw (truncated) ---"
+          echo "${RESP}" | jq '{hasMore, nextStartTime, nextEndTime, count: (.logs|length)}'
+          echo "${RESP}" | jq -r '.logs[]? | select(.type == "build" or .type == "app") | .message' | tail -100
