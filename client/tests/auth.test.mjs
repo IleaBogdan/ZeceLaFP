@@ -216,3 +216,21 @@ test("homework uploads preserve multipart data and require authentication", asyn
   const response = await POST(new Request("http://localhost:3000/api/documents/extract", { method: "POST", body }), { params: Promise.resolve({ path: ["documents", "extract"] }) });
   assert.equal(response.status, 200);
 });
+
+test('mentor requests are authenticated and preserve review JSON and retry timing', async () => {
+  const payload = { homework: 'Sum a list', code: 'total = 0', revision: 3 };
+  const { POST, proxy } = modules(async (url, options) => {
+    assert.equal(url.pathname, '/mentor/review');
+    assert.equal(options.headers.get('cookie'), 'zecelafp_access=valid');
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(options.body)), payload);
+    return Response.json({ error: 'Provider limit' }, { status: 429, headers: { 'Retry-After': '60' } });
+  });
+  const guest = await proxy(new NextRequest('http://localhost:3000/api/mentor/review'));
+  assert.equal(guest.status, 401);
+  const response = await POST(new Request('http://localhost:3000/api/mentor/review', {
+    method: 'POST', headers: { cookie: 'zecelafp_access=valid', origin: 'http://localhost:3000', 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  }), { params: Promise.resolve({ path: ['mentor', 'review'] }) });
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('retry-after'), '60');
+});
