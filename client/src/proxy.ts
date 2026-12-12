@@ -23,7 +23,8 @@ export async function proxy(request: NextRequest) {
     response.headers.set("Cache-Control", "private, no-store");
     return response;
   }
-  const publicAssets = new Set(["/favicon.ico", "/next.svg", "/vercel.svg", "/file.svg", "/globe.svg", "/window.svg"]);
+  const publicAssets = new Set(["/favicon.ico", "/next.svg", "/vercel.svg", "/file.svg", "/globe.svg", "/window.svg",
+    "/mentor/happy.webp", "/mentor/idea.webp", "/mentor/sad.webp", "/mentor/review.webp"]);
   if (publicAssets.has(path) || path.startsWith("/_next/static/") || path === "/_next/image") {
     return NextResponse.next();
   }

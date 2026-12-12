@@ -11,7 +11,7 @@ type Material = {
   url?: string;
 };
 
-export function HomeworkMaterial() {
+export function HomeworkMaterial({ onMaterialChange }: { onMaterialChange: (text: string) => void }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -38,6 +38,7 @@ export function HomeworkMaterial() {
     const controller = new AbortController();
     request.current = controller;
     setUploading(true);
+    onMaterialChange("");
     try {
       const body = new FormData();
       body.append("file", file);
@@ -60,8 +61,10 @@ export function HomeworkMaterial() {
         ...document,
         url: document.type === "pdf" ? URL.createObjectURL(new Blob([file], { type: "application/pdf" })) : undefined,
       });
+      onMaterialChange(document.text);
     } catch (reason) {
       if (!controller.signal.aborted) {
+        onMaterialChange(material?.text ?? "");
         setError(reason instanceof Error && reason.name !== "TimeoutError" ? reason.message : "The upload timed out. Please retry with a smaller file.");
       }
     } finally {

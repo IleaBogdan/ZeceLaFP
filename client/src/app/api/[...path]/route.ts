@@ -8,6 +8,7 @@ const routes: Record<string, { method: string; backend: string }> = {
   new_chat: { method: "POST", backend: "/new_chat" },
   prompt: { method: "POST", backend: "/prompt" },
   "documents/extract": { method: "POST", backend: "/documents/extract" },
+  "mentor/review": { method: "POST", backend: "/mentor/review" },
   zip_prompt: { method: "POST", backend: "/zip_prompt" },
 };
 
@@ -66,7 +67,7 @@ async function relay(
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(
-        route.backend.includes("prompt") || key === "documents/extract" ? 120_000 : 15_000,
+        route.backend.includes("prompt") || key === "documents/extract" ? 120_000 : key === "mentor/review" ? 45_000 : 15_000,
       ),
     });
     const responseHeaders = new Headers({
@@ -74,6 +75,8 @@ async function relay(
       "Content-Type": "application/json",
     });
     copySessionCookies(upstream, responseHeaders);
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) responseHeaders.set("Retry-After", retryAfter);
     // Do not leak a Flask debug/error page through the public frontend.
     const responseBody = upstream.headers
       .get("content-type")
