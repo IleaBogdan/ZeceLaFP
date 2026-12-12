@@ -21,37 +21,42 @@ jobs:
           auth=(-H "Authorization: Bearer ${RENDER_API_KEY}" -H "Accept: application/json")
 
           echo "=== service ==="
-          curl -sS "${auth[@]}" "${API}/services/${SERVICE}" | jq '{
-            name: .service.name,
-            branch: .service.branch,
-            autoDeploy: .service.autoDeploy,
-            suspended: .service.suspended,
-            rootDir: .service.rootDir,
-            healthCheckPath: .service.serviceDetails.healthCheckPath,
-            startCommand: .service.serviceDetails.envSpecificDetails.startCommand,
-            buildCommand: .service.serviceDetails.envSpecificDetails.buildCommand,
-            url: .service.serviceDetails.url
-          }'
+          curl -sS "${auth[@]}" "${API}/services/${SERVICE}" \
+            | jq '(.service // .) | {
+                name, branch, suspended, rootDir,
+                healthCheckPath: .serviceDetails.healthCheckPath,
+                startCommand: .serviceDetails.envSpecificDetails.startCommand,
+                buildCommand: .serviceDetails.envSpecificDetails.buildCommand,
+                url: .serviceDetails.url
+              }'
 
           echo "=== deploy ${DEPLOY} ==="
           curl -sS "${auth[@]}" "${API}/services/${SERVICE}/deploys/${DEPLOY}" | jq '.'
+          OWNER=$(curl -sS "${auth[@]}" "${API}/owners?limit=1" | jq -r '.[0].owner.id // .[0].id')
+
+          fetch_logs() {
+            local kind="$1" start="$2" end="$3" page=1
+            local query="ownerId=${OWNER}&resource=${SERVICE}&limit=100&direction=forward&type=${kind}&startTime=${start}&endTime=${end}"
+            echo "=== ${kind} logs ${start}..${end} ==="
+            while [ "${page}" -le 8 ]; do
+              local resp
+              resp=$(curl -sS "${auth[@]}" "${API}/logs?${query}")
+              echo "${resp}" | jq -r '.logs[]? | "\(.timestamp) \(.message)"'
+              local more next_start next_end
+              more=$(jq -r '.hasMore // false' <<<"${resp}")
+              next_start=$(jq -r '.nextStartTime // empty' <<<"${resp}")
+              next_end=$(jq -r '.nextEndTime // empty' <<<"${resp}")
+              if [ "${more}" != "true" ] || [ -z "${next_start}" ]; then
+                break
+              fi
+              query="ownerId=${OWNER}&resource=${SERVICE}&limit=100&direction=forward&type=${kind}&startTime=${next_start}&endTime=${next_end}"
+              page=$((page + 1))
+            done
+          }
+
+          fetch_logs app 2026-12-12T17:32:20Z 2026-12-12T17:55:00Z
+          fetch_logs build 2026-12-12T17:32:20Z 2026-12-12T17:55:00Z
 
           echo "=== recent deploys ==="
-          curl -sS "${auth[@]}" "${API}/services/${SERVICE}/deploys?limit=5" \
+          curl -sS "${auth[@]}" "${API}/services/${SERVICE}/deploys?limit=3" \
             | jq -r '.[] | [.deploy.id, .deploy.status, .deploy.commit.id, .deploy.finishedAt] | @tsv'
-
-          OWNER=$(curl -sS "${auth[@]}" "${API}/owners?limit=1" | jq -r '.[0].owner.id // .[0].id')
-          echo "=== owner ${OWNER} ==="
-          BUILD=$(curl -sS "${auth[@]}" "${API}/services/${SERVICE}/deploys/${DEPLOY}" | jq -r '.buildId // empty')
-          echo "build=${BUILD}"
-
-          echo "=== logs 17:30-17:55Z ==="
-          QUERY="ownerId=${OWNER}&resource=${SERVICE}&limit=100&direction=forward&startTime=2026-12-12T17:30:00Z&endTime=2026-12-12T17:55:00Z"
-          if [ -n "${BUILD}" ]; then
-            QUERY="${QUERY}&build=${BUILD}"
-          fi
-          RESP=$(curl -sS "${auth[@]}" "${API}/logs?${QUERY}")
-          echo "${RESP}" | jq -r '.logs[]? | "\(.timestamp) [\(.type // "?")] \(.message)"' | tail -200
-          echo "--- raw (truncated) ---"
-          echo "${RESP}" | jq '{hasMore, nextStartTime, nextEndTime, count: (.logs|length)}'
-          echo "${RESP}" | jq -r '.logs[]? | select(.type == "build" or .type == "app") | .message' | tail -100
