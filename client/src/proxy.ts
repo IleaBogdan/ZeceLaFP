@@ -16,17 +16,24 @@ function signInRedirect(request: NextRequest) {
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  const isAuthView = path === "/" && ["auth", "next", "confirmation", "confirmed"]
+    .some((key) => request.nextUrl.searchParams.has(key));
+  function showAuthView() {
+    const response = NextResponse.next();
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
   const publicAssets = new Set(["/favicon.ico", "/next.svg", "/vercel.svg", "/file.svg", "/globe.svg", "/window.svg"]);
   if (publicAssets.has(path) || path.startsWith("/_next/static/") || path === "/_next/image") {
     return NextResponse.next();
   }
   // Only the landing page and the endpoints needed to sign in/out are public.
-  if (["/", "/api/login", "/api/register", "/api/logout"].includes(path)) {
+  if ((path === "/" && !isAuthView) || ["/api/login", "/api/register", "/api/logout"].includes(path)) {
     return NextResponse.next();
   }
 
   const cookie = authCookies(request.headers.get("cookie") ?? "");
-  if (!cookie) return signInRedirect(request);
+  if (!cookie) return isAuthView ? showAuthView() : signInRedirect(request);
 
   try {
     const upstream = await fetch(backendUrl("/auth/me"), {
@@ -35,7 +42,7 @@ export async function proxy(request: NextRequest) {
       signal: AbortSignal.timeout(15_000),
     });
     if (upstream.status === 401) {
-      const response = signInRedirect(request);
+      const response = isAuthView ? showAuthView() : signInRedirect(request);
       response.headers.set("Cache-Control", "private, no-store");
       copySessionCookies(upstream, response.headers);
       return response;
@@ -43,6 +50,13 @@ export async function proxy(request: NextRequest) {
     if (!upstream.ok) throw new Error("Session verification unavailable");
     const data = await upstream.json();
     if (!data.user?.id) throw new Error("Invalid session response");
+
+    if (isAuthView) {
+      const response = NextResponse.redirect(new URL("/workspace", request.url));
+      response.headers.set("Cache-Control", "private, no-store");
+      copySessionCookies(upstream, response.headers);
+      return response;
+    }
 
     // Make rotated tokens available to this render as well as future requests.
     const headers = new Headers(request.headers);

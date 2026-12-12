@@ -70,6 +70,15 @@ class AuthenticationTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 403)
         self.factory.assert_not_called()
 
+    def test_localhost_and_loopback_origins_work_on_the_configured_port(self):
+        for origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+            response = self.client.post("/login", headers={"Origin": origin},
+                                        json={"email": self.user.email, "password": "password123"})
+            self.assertEqual(response.status_code, 200)
+        for origin in ("http://localhost:3001", "https://localhost:3000"):
+            response = self.client.post("/login", headers={"Origin": origin}, json={})
+            self.assertEqual(response.status_code, 403)
+
     def test_forged_access_cookie_is_not_authenticated(self):
         self.client.set_cookie(login.ACCESS_COOKIE, "forged")
         self.provider.auth.get_user.side_effect = AuthApiError("bad token", 401, "bad_jwt")

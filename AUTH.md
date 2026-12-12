@@ -1,7 +1,7 @@
 # Authentication
 
 The public landing page (`/`) contains email/password login and signup. All other
-pages require a verified Supabase Auth session. `/dashboard` is the first protected
+pages require a verified Supabase Auth session. `/workspace` is the first protected
 page. There is deliberately no separate public login page.
 
 ## Structure
@@ -61,16 +61,15 @@ In Supabase Authentication settings:
 4. Configure SMTP for delivery to real students. Supabase's default mail service
    may limit delivery to authorized addresses and impose restrictive rate limits.
 
-Run the updated `server/schema.sql` in the project's SQL Editor before creating
-chats. It is repeatable and preserves existing rows. It makes the legacy password
-column optional for Supabase Auth profiles and protects the existing view with
-invoker permissions. Flask accesses these tables using the server-only privileged
-key. Browser/anonymous/authenticated roles cannot read the legacy password column.
+Supabase Auth handles login independently of the legacy `public.users` table.
+Existing custom username/password accounts are **not** Supabase Auth accounts;
+use an account from Supabase Authentication, or register with email/password.
 
-Existing custom username/password accounts are **not** Supabase Auth accounts.
-Register using email/password. Legacy profiles and chats are retained, but are not
-automatically assigned to new accounts. New profiles use the verified Auth UUID
-and are created when the first chat is stored; no application password is saved.
+The legacy chat persistence still references `public.users`. Before connecting
+new Auth users to saved chats, migrate that table to use the verified Auth UUID,
+make its legacy password column optional, and create matching profiles. The
+current `server/schema.sql` does not perform that migration. Login and the
+protected workspace do not require it.
 
 Start Flask on port 5001 (port 5000 is commonly occupied by macOS AirPlay):
 
@@ -88,7 +87,8 @@ npm run dev
 
 Next.js defaults to Flask at `http://127.0.0.1:5001`. Override this with
 `BACKEND_URL` in `client/.env.local` when needed. Use `http://localhost:3000`
-in the browser, matching `APP_ORIGIN` exactly.
+in the browser, matching `APP_ORIGIN`. In local HTTP development, `localhost` and `127.0.0.1`
+are both accepted on the configured port; production origins must match exactly.
 
 ## API
 
@@ -138,7 +138,27 @@ npm run build
 ```
 
 Automated tests mock Supabase and do not send email or create accounts. For a live
-smoke test: visit `/dashboard` signed out (redirect), register, confirm email,
-sign in, reload `/dashboard`, sign out, then open `/dashboard` directly again.
+smoke test: visit `/workspace` signed out (redirect), register, confirm email,
+sign in, reload `/workspace`, sign out, then open `/workspace` directly again.
 Direct unauthenticated Flask requests to `/auth/me` and `/prompt` must return 401
 (POSTs also need the configured Origin).
+
+## Workspace documents
+
+`POST /api/documents/extract` forwards one multipart `file` to Flask's
+`POST /documents/extract`. It requires the existing session cookies and a valid
+Origin. The backend accepts `.md`, `.txt`, and `.pdf` (case-insensitive), decodes
+UTF-8/BOM-marked UTF-16 text, and extracts PDF text with `pypdf`.
+
+The response is `{ "document": { "name", "type", "size", "text", "page_count" } }`.
+`type` is `markdown`, `text`, or `pdf`; `size` is bytes and `page_count` is null
+for text files. The `text` field is available in Flask for subsequent processing
+and is returned to the workspace for preview. Markdown is displayed as plain
+text, without interpreting embedded HTML. This endpoint does not persist files
+or send their contents to an AI service; the current preview lasts until reload.
+
+Limits: one file per request, 20 MiB per file, 200 PDF pages, and 500,000 extracted
+characters. Flask/Next.js allow 21 MiB requests for multipart overhead. Unsupported
+formats return 415, unreadable/empty/password-protected or image-only PDFs and
+invalid text return 422, and oversized uploads return 413. OCR is not included.
+Install the updated `server/requirements.txt` and restart Flask after updating.

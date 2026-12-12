@@ -7,8 +7,32 @@ const routes: Record<string, { method: string; backend: string }> = {
   "auth/me": { method: "GET", backend: "/auth/me" },
   new_chat: { method: "POST", backend: "/new_chat" },
   prompt: { method: "POST", backend: "/prompt" },
+  "documents/extract": { method: "POST", backend: "/documents/extract" },
   zip_prompt: { method: "POST", backend: "/zip_prompt" },
 };
+
+// Cap multipart buffering as well as the Flask-side file size.
+async function readUpload(request: Request): Promise<ArrayBuffer | null> {
+  const limit = 21 * 1024 * 1024;
+  if (Number(request.headers.get("content-length")) > limit) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel(); return null; }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes.buffer;
+}
 
 async function relay(
   request: Request,
@@ -32,14 +56,17 @@ async function relay(
     if (value) headers.set(name, value);
   }
   try {
+    const body = request.method === "GET" ? undefined
+      : key === "documents/extract" ? await readUpload(request) : await request.arrayBuffer();
+    if (body === null) return Response.json({ error: "Choose a file of 20 MB or less." }, { status: 413, headers: { "Cache-Control": "no-store" } });
     const upstream = await fetch(backendUrl(route.backend), {
       method: route.method,
       headers,
-      body: request.method === "GET" ? undefined : await request.arrayBuffer(),
+      body,
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(
-        route.backend.includes("prompt") ? 120_000 : 15_000,
+        route.backend.includes("prompt") || key === "documents/extract" ? 120_000 : 15_000,
       ),
     });
     const responseHeaders = new Headers({
@@ -48,14 +75,14 @@ async function relay(
     });
     copySessionCookies(upstream, responseHeaders);
     // Do not leak a Flask debug/error page through the public frontend.
-    const body = upstream.headers
+    const responseBody = upstream.headers
       .get("content-type")
       ?.includes("application/json")
       ? await upstream.text()
       : JSON.stringify({
           error: "The server could not complete this request.",
         });
-    return new Response(body, {
+    return new Response(responseBody, {
       status: upstream.status,
       headers: responseHeaders,
     });

@@ -5,3 +5,6 @@ server/.env
 server/.env.*
 !server/.env.example
 
+
+# Local Python dependencies
+server/.venv/
