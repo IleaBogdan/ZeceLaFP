@@ -1,15 +1,6 @@
-<<<<<<< HEAD
 Flask==3.1.3
 python-dotenv==1.2.4
 supabase==2.34.1
-httpx==0.28.1
+httpx[socks]==0.28.1
 websockets==15.0.1
 groq==1.7.0
-||||||| 4971f5f
-=======
-flask==3.1.3
-python-dotenv==1.2.4
-groq==1.7.0
-supabase==2.30.0
-werkzeug==3.1.8
->>>>>>> 82e66caef2b0c50305028cf763e9060bf490375d

@@ -151,3 +151,52 @@ test("API relay preserves authentication failures and hides backend HTML errors"
     assert.doesNotMatch(await response.text(), /traceback/);
   }
 });
+
+test("verified users are redirected from all auth views and rotated cookies survive", async () => {
+  const { proxy } = modules(async () => {
+    const response = Response.json({ user: { id: "signed-in-user" } });
+    response.headers.append("Set-Cookie", "zecelafp_access=rotated; Path=/; HttpOnly");
+    response.headers.append("Set-Cookie", "zecelafp_refresh=new-refresh; Path=/; HttpOnly");
+    return response;
+  });
+  for (const query of ["auth=login", "auth=register", "next=/dashboard", "confirmation=success", "confirmed=1", "auth=", "next=https://attacker.example"]) {
+    const response = await proxy(new NextRequest(`http://localhost:3000/?${query}`, { headers: { cookie: "zecelafp_access=valid" } }));
+    assert.equal(response.status, 307);
+    assert.equal(response.headers.get("location"), "http://localhost:3000/dashboard");
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(response.headers.getSetCookie().length, 2);
+  }
+});
+
+test("guests and rejected sessions can open auth views without redirect loops", async () => {
+  const { proxy } = modules(async () => {
+    const response = Response.json({ error: "unauthorized" }, { status: 401 });
+    response.headers.append("Set-Cookie", "zecelafp_access=; Path=/; Max-Age=0; HttpOnly");
+    return response;
+  });
+  for (const cookie of ["", "zecelafp_access=forged"]) {
+    for (const query of ["auth=login", "auth=register", "next=/dashboard", "confirmed=1"]) {
+      const response = await proxy(new NextRequest(`http://localhost:3000/?${query}`, { headers: { cookie } }));
+      assert.equal(response.headers.get("x-middleware-next"), "1");
+      assert.equal(response.headers.get("location"), null);
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      if (cookie) assert.match(response.headers.get("set-cookie"), /Max-Age=0/);
+    }
+  }
+});
+
+test("the ordinary landing page remains public with a session cookie", async () => {
+  const { proxy } = modules(() => assert.fail("Landing page does not need session verification"));
+  const response = await proxy(new NextRequest("http://localhost:3000/", { headers: { cookie: "zecelafp_access=valid" } }));
+  assert.equal(response.headers.get("x-middleware-next"), "1");
+});
+
+test("auth views do not show a form when session verification is unavailable", async () => {
+  for (const fetchMock of [async () => { throw new Error("offline"); }, async () => Response.json({})]) {
+    const { proxy } = modules(fetchMock);
+    const response = await proxy(new NextRequest("http://localhost:3000/?auth=login", { headers: { cookie: "zecelafp_access=unverified" } }));
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("x-middleware-next"), null);
+    assert.equal(response.headers.get("location"), null);
+  }
+});
