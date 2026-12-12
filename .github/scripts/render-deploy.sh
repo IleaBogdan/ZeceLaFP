@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${RENDER_API_KEY:?RENDER_API_KEY secret is required}"
+
+API="https://api.render.com/v1"
+NAME="${RENDER_SERVICE_NAME:-zecelafp-api}"
+BRANCH="${DEPLOY_BRANCH:-master}"
+REPO="${REPO_URL:-https://github.com/${GITHUB_REPOSITORY:-}}"
+WAIT="${WAIT_FOR_DEPLOY:-true}"
+TIMEOUT_SECONDS="${DEPLOY_TIMEOUT_SECONDS:-1200}"
+
+render() {
+  curl -sS --fail-with-body \
+    -H "Authorization: Bearer ${RENDER_API_KEY}" \
+    -H "Accept: application/json" \
+    "$@"
+}
+
+# Build the env var array from whichever secrets are present.
+ENV_JSON='[]'
+add_env() {
+  local key="$1" value="${2:-}"
+  if [ -n "${value}" ]; then
+    ENV_JSON=$(jq --arg k "${key}" --arg v "${value}" '. + [{key: $k, value: $v}]' <<<"${ENV_JSON}")
+  fi
+}
+add_env GROQ_API_KEY "${GROQ_API_KEY:-}"
+add_env SUPABASE_URL "${SUPABASE_URL:-}"
+add_env SUPABASE_KEY "${SUPABASE_KEY:-}"
+
+SERVICE_ID="${RENDER_SERVICE_ID:-}"
+
+if [ -z "${SERVICE_ID}" ]; then
+  echo "Looking up Render service '${NAME}'..."
+  SERVICES=$(render "${API}/services?name=${NAME}&limit=100")
+  SERVICE_ID=$(jq -r --arg n "${NAME}" \
+    '[.[] | (.service // .) | select(.name == $n)][0].id // empty' <<<"${SERVICES}")
+fi
+
+if [ -z "${SERVICE_ID}" ]; then
+  echo "Service not found, creating '${NAME}'..."
+  OWNERS=$(render "${API}/owners?limit=20")
+  OWNER_ID=$(jq -r '.[0].owner.id // .[0].id // empty' <<<"${OWNERS}")
+  if [ -z "${OWNER_ID}" ]; then
+    echo "::error::Could not determine Render workspace/owner id."
+    exit 1
+  fi
+
+  PAYLOAD=$(jq -n \
+    --arg name "${NAME}" \
+    --arg owner "${OWNER_ID}" \
+    --arg repo "${REPO}" \
+    --arg branch "${BRANCH}" \
+    --argjson envs "${ENV_JSON}" \
+    '{
+      type: "web_service",
+      name: $name,
+      ownerId: $owner,
+      repo: $repo,
+      branch: $branch,
+      autoDeployTrigger: "off",
+      rootDir: "server",
+      envVars: $envs,
+      serviceDetails: {
+        runtime: "python",
+        plan: "free",
+        region: "frankfurt",
+        healthCheckPath: "/",
+        envSpecificDetails: {
+          buildCommand: "pip install --upgrade pip && pip install -r requirements.txt",
+          startCommand: "gunicorn main:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120"
+        }
+      }
+    }')
+
+  CREATED=$(render -X POST "${API}/services" \
+    -H "Content-Type: application/json" -d "${PAYLOAD}")
+  SERVICE_ID=$(jq -r '.service.id // .id // empty' <<<"${CREATED}")
+  SERVICE_URL=$(jq -r '.service.serviceDetails.url // .serviceDetails.url // empty' <<<"${CREATED}")
+  if [ -z "${SERVICE_ID}" ]; then
+    echo "::error::Render did not return a service id."
+    echo "${CREATED}"
+    exit 1
+  fi
+  echo "Created service ${SERVICE_ID}."
+else
+  echo "Service ${SERVICE_ID} already exists, syncing environment variables..."
+  render -X PUT "${API}/services/${SERVICE_ID}/env-vars" \
+    -H "Content-Type: application/json" -d "${ENV_JSON}" >/dev/null
+
+  DETAILS=$(render "${API}/services/${SERVICE_ID}")
+  SERVICE_URL=$(jq -r '.serviceDetails.url // .service.serviceDetails.url // empty' <<<"${DETAILS}")
+fi
+
+SERVICE_URL="${SERVICE_URL:-https://${NAME}.onrender.com}"
+
+echo "Triggering deploy for ${SERVICE_ID} at ${SERVICE_URL}..."
+DEPLOY_BODY=$(jq -n --arg sha "${GITHUB_SHA:-}" \
+  '{clearCache: "do_not_clear"} + (if $sha == "" then {} else {commitId: $sha} end)')
+if ! DEPLOY=$(render -X POST "${API}/services/${SERVICE_ID}/deploys" \
+  -H "Content-Type: application/json" -d "${DEPLOY_BODY}" 2>&1); then
+  echo "::warning::Pinned-commit deploy failed, retrying with the latest commit on ${BRANCH}..."
+  echo "${DEPLOY}"
+  DEPLOY=$(render -X POST "${API}/services/${SERVICE_ID}/deploys" \
+    -H "Content-Type: application/json" -d '{"clearCache":"do_not_clear"}')
+fi
+DEPLOY_ID=$(jq -r '.id // empty' <<<"${DEPLOY}")
+
+if [ -n "${DEPLOY_ID}" ] && [ "${WAIT}" = "true" ]; then
+  echo "Waiting for deploy ${DEPLOY_ID}..."
+  deadline=$((SECONDS + TIMEOUT_SECONDS))
+  while [ "${SECONDS}" -lt "${deadline}" ]; do
+    STATUS=$(render "${API}/services/${SERVICE_ID}/deploys/${DEPLOY_ID}" | jq -r '.status // empty')
+    echo "  status: ${STATUS:-unknown}"
+    case "${STATUS}" in
+      live)
+        break
+        ;;
+      build_failed|update_failed|canceled|deactivated)
+        echo "::error::Render deploy ${DEPLOY_ID} finished with status '${STATUS}'"
+        exit 1
+        ;;
+    esac
+    sleep 15
+  done
+  if [ "${STATUS:-}" != "live" ]; then
+    echo "::warning::Timed out waiting for Render deploy ${DEPLOY_ID}; it may still finish."
+  fi
+fi
+
+echo "Backend is available at ${SERVICE_URL}"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+fi
