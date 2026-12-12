@@ -5,3 +5,4 @@ httpx[socks]==0.28.1
 websockets==15.0.1
 groq==1.7.0
 gunicorn==23.0.0
+pypdf==6.16.1
