@@ -1,6 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSavedLab } from "./use-saved-lab";
+import { LabHistory } from "./lab-history";
+import type { Lab, LabRun } from "@/lib/labs";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { ThemeToggle } from "./theme-toggle";
 import { LogoutButton } from "./logout-button";
@@ -10,11 +14,20 @@ import { useMentor } from "./use-mentor";
 import { usePythonRunner } from "./use-python-runner";
 import { PythonConsole } from "./python-console";
 
-export function Workspace({ email }: { email: string }) {
+export function Workspace({ email, initialLab, initialRuns }: { email: string; initialLab: Lab; initialRuns: LabRun[] }) {
+  const router = useRouter();
+  const savedLab = useSavedLab(initialLab);
+  const { lab, code, setCode } = savedLab;
+  const homework = lab.homework?.text ?? "";
+  const [runs, setRuns] = useState(initialRuns);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [code, setCode] = useState("");
-  const [homework, setHomework] = useState("");
-  const mentor = useMentor(code, homework);
+  const mentor = useMentor(lab.code, homework, lab, !savedLab.uploading);
+  const currentRun = runs.find(run => run.revision === lab.revision);
+  const updateRun = (run: LabRun) => setRuns(current => [run, ...current.filter(item => item.id !== run.id)]);
+  async function leave(path: string) {
+    try { await savedLab.save(); router.push(path); } catch { /* Save error remains visible. */ }
+  }
   const editor = useRef<HTMLTextAreaElement>(null);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [programInput, setProgramInput] = useState("");
@@ -57,7 +70,9 @@ export function Workspace({ email }: { email: string }) {
       event.preventDefault();
       const target = event.currentTarget;
       const start = target.selectionStart;
-      setCode(code.slice(0, start) + "    " + code.slice(target.selectionEnd));
+      const next = code.slice(0, start) + "    " + code.slice(target.selectionEnd);
+      if (next.length > 20000) return;
+      setCode(next);
       requestAnimationFrame(() => {
         target.selectionStart = target.selectionEnd = start + 4;
         updateCursor(target);
@@ -67,32 +82,43 @@ export function Workspace({ email }: { email: string }) {
 
   return <main className="workspace">
     <header className="workspace-nav">
-      <Link className="brand" href="/">ZeceLaFP</Link>
+      <Link className="brand" href="/" onClick={(event) => { if (!event.metaKey && !event.ctrlKey) { event.preventDefault(); if (!savedLab.uploading) void leave("/"); } }}>ZeceLaFP</Link>
       <button ref={sidebarToggle} className="button sidebar-toggle" aria-expanded={sidebarOpen} aria-controls="homework-sidebar" onClick={() => setSidebarOpen(!sidebarOpen)}>
         <span aria-hidden="true">☰</span> {sidebarOpen ? "Hide material" : "Homework material"}
       </button>
-      <h1 className="workspace-title">Workspace</h1>
+      <h1 className="workspace-title">{lab.title}</h1>
+      <button className="button" disabled={savedLab.uploading} onClick={() => void leave("/workspace")}>My labs</button>
       <div className="workspace-actions">
         <button className="button primary" disabled={runner.busy} onClick={runCode}>{runner.status === "loading" ? "Loading Python…" : runner.status === "running" ? "Running…" : "▶ Run code"}</button>
         {runner.busy && <button className="button" onClick={runner.stop}>■ Stop</button>}
         <ThemeToggle />
         <div className="profile-wrap">
           <button className="button profile-button" aria-expanded={profile} onClick={() => setProfile(!profile)}>Student ▾</button>
-          {profile && <div className="profile-menu"><p>{email}</p><LogoutButton /></div>}
+          {profile && <div className="profile-menu"><p>{email}</p><LogoutButton beforeLogout={savedLab.save} disabled={savedLab.uploading} /></div>}
         </div>
       </div>
     </header>
+    {savedLab.error && <div className="lab-save-error" role="alert"><span>{savedLab.error}</span>
+      <button className="text-button" onClick={() => void savedLab.save().catch(() => {})}>Retry saving</button>
+      <a className="text-button" href={`data:text/plain;charset=utf-8,${encodeURIComponent(code)}`} download="solution.py">Download my code</a>
+    </div>}
     <div className={`workspace-grid${sidebarOpen ? "" : " sidebar-closed"}`}>
       <aside id="homework-sidebar" className="homework-sidebar" hidden={!sidebarOpen} aria-labelledby="homework-heading">
-        <header className="material-toolbar"><h2 id="homework-heading">Homework material</h2><button aria-label="Close homework material" className="sidebar-close" onClick={closeSidebar}>×</button></header>
-        <HomeworkMaterial onMaterialChange={setHomework} />
+        <header className="material-toolbar"><h2 id="homework-heading">{historyOpen ? "Saved answers" : "Homework material"}</h2><button aria-label="Close homework material" className="sidebar-close" onClick={closeSidebar}>×</button></header>
+        <div className="lab-sidebar-tabs"><button className="text-button" aria-pressed={!historyOpen} onClick={() => setHistoryOpen(false)}>Homework</button>
+          <button className="text-button" aria-pressed={historyOpen} onClick={() => setHistoryOpen(true)}>Answers ({runs.length})</button></div>
+        {historyOpen ? <LabHistory runs={runs} /> : <HomeworkMaterial labId={lab.id} fileVersion={lab.homework_path} material={lab.homework}
+          uploading={savedLab.uploading} onUpload={savedLab.upload} />}
       </aside>
       <section className="editor-panel" aria-label="Code editor">
-        <header className="editor-toolbar"><span>solution.py</span><span>Python 3</span></header>
+        <header className="editor-toolbar"><span>solution.py</span><div className="lab-save-status">
+          <span role="status">{savedLab.uploading ? "Saving homework…" : savedLab.saving ? "Saving…" : savedLab.error ? "Not saved" : savedLab.saved ? "All changes saved" : "Unsaved changes"}</span>
+          <button className="text-button" disabled={savedLab.saved || savedLab.saving || savedLab.uploading} onClick={() => void savedLab.save().catch(() => {})}>Save</button>
+        </div></header>
         <div className="editor-area">
           <div className="code-surface">
             <pre ref={highlight} aria-hidden="true" className="code-highlight">{code.split("\n").map((line, i) => <span className={`code-line${mentor.review?.lines.includes(i + 1) || runtimeErrorLine === i + 1 ? " code-line-error" : ""}`} key={i}><span className="line-number">{i + 1}</span><span className={/^\s*(def|for|if|return)\b/.test(line) ? "syntax-keyword" : ""}>{line || " "}</span></span>)}</pre>
-            <textarea ref={editor} className="code-input" aria-label="Python code editor. Tab inserts four spaces; Shift Tab moves focus." placeholder="# Write your solution here" spellCheck={false} autoCapitalize="off" autoCorrect="off" value={code}
+            <textarea ref={editor} className="code-input" aria-label="Python code editor. Tab inserts four spaces; Shift Tab moves focus." placeholder="# Write your solution here" maxLength={20000} disabled={savedLab.uploading} spellCheck={false} autoCapitalize="off" autoCorrect="off" value={code}
               onChange={(event) => { setCode(event.target.value); updateCursor(event.target); }}
               onSelect={(event) => updateCursor(event.currentTarget)} onKeyDown={editorKey}
               onScroll={(event) => {
@@ -109,7 +135,7 @@ export function Workspace({ email }: { email: string }) {
             <span>Ln {cursor.line}, Col {cursor.column}</span></footer>
         </div>
       </section>
-      <Mentor mentor={mentor} hasHomework={Boolean(homework.trim())} hasCode={Boolean(code.trim())} code={code} homework={homework} onGoToLine={goToLine} />
+      <Mentor mentor={mentor} hasHomework={Boolean(homework.trim())} hasCode={Boolean(code.trim())} labId={lab.id} labRevision={lab.revision} saved={savedLab.saved} currentRun={currentRun} onRunChange={updateRun} onGoToLine={goToLine} />
     </div>
   </main>;
 }

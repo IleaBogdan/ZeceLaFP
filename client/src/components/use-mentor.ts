@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import type { Lab } from "@/lib/labs";
 import { createMentorLoop, initialMentorState } from "@/lib/mentor";
 
-export function useMentor(code: string, homework: string) {
+export function useMentor(code: string, homework: string, lab: Lab, enabled: boolean) {
   const router = useRouter();
   const [state, setState] = useState(initialMentorState);
   const [interval, setIntervalSeconds] = useState(10);
@@ -23,10 +24,11 @@ export function useMentor(code: string, homework: string) {
   }, [router]);
 
   useEffect(() => {
-    loop.current?.update({ code, homework, revision: ++revision.current });
-  }, [code, homework, router]);
+    loop.current?.update({ code, homework, revision: ++revision.current, lab_id: lab.id, lab_revision: lab.revision },
+      lab.review);
+  }, [code, homework, lab.id, lab.revision, lab.review, router]);
   useEffect(() => { loop.current?.setSeconds(interval); }, [interval, router]);
-  useEffect(() => { loop.current?.setPaused(paused); }, [paused, router]);
+  useEffect(() => { loop.current?.setPaused(paused || !enabled); }, [paused, enabled, router]);
 
   return { ...state, interval, paused, setIntervalSeconds, setPaused };
 }

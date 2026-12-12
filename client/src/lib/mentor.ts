@@ -6,7 +6,7 @@ export type MentorReview = {
   lines: number[];
 };
 
-export type Snapshot = { homework: string; code: string; revision: number };
+export type Snapshot = { homework: string; code: string; revision: number; lab_id?: string; lab_revision?: number };
 export type MentorState = {
   phase: "idle" | "waiting" | "reviewing" | "paused" | "error" | "complete";
   seconds: number;
@@ -99,19 +99,20 @@ export function createMentorLoop(options: {
       if (stopped || controller.signal.aborted) return;
       if (response.status === 401) { paused = true; options.onUnauthorized(); return; }
       const data = await response.json();
+      if (snapshot.revision !== sent.revision || paused || options.isVisible?.() === false) return;
       if (!response.ok) {
         const retry = Number(response.headers.get("Retry-After"));
-        blockedUntil = now() + Math.max(5, Math.min(300, retry || 60)) * 1000;
-        throw new Error(typeof data.error === "string" ? data.error : "The mentor is unavailable. Retrying shortly.");
+        blockedUntil = now() + Math.max(5, Math.min(300, retry || (response.status === 409 ? seconds : 60))) * 1000;
+        emit({ error: typeof data.error === "string" ? data.error : "The mentor is unavailable. Retrying shortly." });
+        return;
       }
-      if (snapshot.revision !== sent.revision || paused || options.isVisible?.() === false) return;
       if (data.revision !== sent.revision) throw new Error("The review did not match your code. Retrying shortly.");
       const review = parseReview(data.review, sent.code.split("\n").length);
       lastReviewed = sent.revision;
       emit({ review: { ...review, revision: sent.revision, receivedAt: now() }, error: "" });
       if (review.complete) stopTimer();
     } catch (error) {
-      if (!stopped && !controller.signal.aborted) {
+      if (!stopped && !controller.signal.aborted && snapshot.revision === sent.revision) {
         blockedUntil = Math.max(blockedUntil, now() + 60_000);
         if (snapshot.revision === sent.revision) emit({ error: error instanceof Error && error.name !== "TimeoutError"
           ? error.message : "The mentor timed out. Retrying shortly." });
@@ -125,14 +126,19 @@ export function createMentorLoop(options: {
   }
   startTimer();
   return {
-    update(next: Snapshot) {
-      if (next.code === snapshot.code && next.homework === snapshot.homework) return;
+    update(next: Snapshot, restored?: MentorReview | null) {
+      if (next.code === snapshot.code && next.homework === snapshot.homework && next.lab_id === snapshot.lab_id && next.lab_revision === snapshot.lab_revision) return;
       const reset = complete() || next.homework !== snapshot.homework || !ready();
       snapshot = { ...next };
       if (reset) deadline = now() + seconds * 1000;
       emit({ review: null, error: "", seconds: reset ? seconds : state.seconds,
         phase: active ? "reviewing" : paused ? "paused" : ready() ? "waiting" : "idle" });
-      startTimer();
+      if (restored) {
+        lastReviewed = next.revision;
+        emit({ review: { ...restored, revision: next.revision, receivedAt: now() },
+          ...(restored.complete ? { phase: "complete", seconds: 0 } : {}) });
+      }
+      if (complete()) stopTimer(); else startTimer();
     },
     setSeconds(value: number) {
       seconds = Math.max(5, Math.min(60, Math.round(value) || 10));

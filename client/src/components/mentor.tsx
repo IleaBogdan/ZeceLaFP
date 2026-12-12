@@ -3,14 +3,18 @@
 import Image from "next/image";
 import { useEffect, useRef, useState, type PointerEvent, type KeyboardEvent } from "react";
 import type { useMentor } from "./use-mentor";
+import type { LabRun } from "@/lib/labs";
 import { MentorDiscussion } from "./mentor-discussion";
 
-export function Mentor({ mentor, hasHomework, hasCode, code, homework, onGoToLine }: {
+export function Mentor({ mentor, hasHomework, hasCode, labId, labRevision, saved, currentRun, onRunChange, onGoToLine }: {
   mentor: ReturnType<typeof useMentor>;
   hasHomework: boolean;
   hasCode: boolean;
-  code: string;
-  homework: string;
+  labId: string;
+  labRevision: number;
+  saved: boolean;
+  currentRun?: LabRun;
+  onRunChange: (run: LabRun) => void;
   onGoToLine: (line: number) => void;
 }) {
   const [revealed, setRevealed] = useState(-1);
@@ -73,7 +77,7 @@ export function Mentor({ mentor, hasHomework, hasCode, code, homework, onGoToLin
     return () => { observer.disconnect(); window.removeEventListener("resize", keepInBounds); };
   }, []);
   const { review, phase, seconds, error } = mentor;
-  const complete = review?.complete === true;
+  const complete = saved && review?.complete === true;
   const needsHint = review?.status === "error" && revealed !== review.revision;
   const [acknowledged, setAcknowledged] = useState(-1);
   useEffect(() => {
@@ -86,7 +90,7 @@ export function Mentor({ mentor, hasHomework, hasCode, code, homework, onGoToLin
     : showFeedback ? review.status === "good" ? "happy" : "idea" : "review";
   const label = complete ? "Solution looks complete" : needsHint ? "Something to check" : phase === "reviewing" ? "Reviewing your code…"
     : showFeedback ? review.status === "good" ? "Good progress" : "A hint for you" : "Your mentor";
-  const message = error || (!hasHomework ? "Upload your homework and I’ll guide you as you write your own solution."
+  const message = !saved ? "Your work is being saved before the next review." : error || (!hasHomework ? "Upload your homework and I’ll guide you as you write your own solution."
     : !hasCode ? "I have your homework. Write your first lines when you’re ready."
     : review ? needsHint ? review.message : review.hint || review.message
     : phase === "reviewing" ? "I’m checking your code against the homework. Keep thinking!"
@@ -99,7 +103,7 @@ export function Mentor({ mentor, hasHomework, hasCode, code, homework, onGoToLin
           aria-controls="mentor-options" onClick={() => setOptionsOpen(!optionsOpen)}>⚙</button>
         <button className="mentor-dismiss" aria-label="Collapse mentor" onClick={() => setExpanded(false)}>−</button>
       </div></header>
-      {complete && review ? <MentorDiscussion key={review.revision} code={code} homework={homework} />
+      {complete && review ? <MentorDiscussion key={`${labId}:${labRevision}`} labId={labId} revision={labRevision} initialRun={currentRun} onRunChange={onRunChange} />
         : <div role="status" aria-live="polite" aria-atomic="true"><p>{message}</p></div>}
       {!!review?.lines.length && <div className="mentor-lines" aria-label="Lines to check">
         {review.lines.map((line) => <button key={line} onClick={() => onGoToLine(line)}>Line {line} ↗</button>)}
