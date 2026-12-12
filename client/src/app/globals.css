@@ -241,3 +241,28 @@ pre,code { font-family:var(--font-plex),monospace; }
   .line-number { width:30px; margin-right:18px; }
   .mentor-avatar { position:fixed; top:148px; right:16px; width:56px; height:56px; }
 }
+
+
+/* Landing page Python syntax highlighting */
+.preview-code pre { overflow-x:auto; }
+.preview-code .preview-line { color:var(--muted); user-select:none; }
+
+/* Light theme */
+.preview-code .py-keyword { color:#af00db; }
+.preview-code .py-function { color:#795e26; }
+.preview-code .py-builtin { color:#267f99; }
+.preview-code .py-variable { color:#001080; }
+.preview-code .py-number { color:#098658; }
+.preview-code .py-constant { color:#0000ff; }
+.preview-code .py-bracket { color:#0431fa; }
+.preview-code .py-operator { color:#383838; }
+
+/* Dark theme */
+:root[data-theme="dark"] .preview-code .py-keyword { color:#c586c0; }
+:root[data-theme="dark"] .preview-code .py-function { color:#dcdcaa; }
+:root[data-theme="dark"] .preview-code .py-builtin { color:#4ec9b0; }
+:root[data-theme="dark"] .preview-code .py-variable { color:#9cdcfe; }
+:root[data-theme="dark"] .preview-code .py-number { color:#b5cea8; }
+:root[data-theme="dark"] .preview-code .py-constant { color:#569cd6; }
+:root[data-theme="dark"] .preview-code .py-bracket { color:#ffd700; }
+:root[data-theme="dark"] .preview-code .py-operator { color:#d4d4d4; }
