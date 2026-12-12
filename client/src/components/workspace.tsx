@@ -7,6 +7,8 @@ import { LogoutButton } from "./logout-button";
 import { HomeworkMaterial } from "./homework-material";
 import { Mentor } from "./mentor";
 import { useMentor } from "./use-mentor";
+import { usePythonRunner } from "./use-python-runner";
+import { PythonConsole } from "./python-console";
 
 export function Workspace({ email }: { email: string }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -14,11 +16,20 @@ export function Workspace({ email }: { email: string }) {
   const [homework, setHomework] = useState("");
   const mentor = useMentor(code, homework);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const [notice, setNotice] = useState("");
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [programInput, setProgramInput] = useState("");
+  const runner = usePythonRunner();
+  const runSourceChanged = runner.source !== null && runner.source !== code;
+  const runtimeErrorLine = runSourceChanged ? null : runner.errorLine;
   const [profile, setProfile] = useState(false);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const sidebarToggle = useRef<HTMLButtonElement>(null);
   const highlight = useRef<HTMLPreElement>(null);
+
+  function runCode() {
+    setConsoleOpen(true);
+    runner.run(code, programInput);
+  }
 
   function goToLine(line: number) {
     const target = editor.current;
@@ -62,7 +73,8 @@ export function Workspace({ email }: { email: string }) {
       </button>
       <h1 className="workspace-title">Workspace</h1>
       <div className="workspace-actions">
-        <button className="button primary" onClick={() => setNotice("Code execution is not available yet.")}>▶ Run code</button>
+        <button className="button primary" disabled={runner.busy} onClick={runCode}>{runner.status === "loading" ? "Loading Python…" : runner.status === "running" ? "Running…" : "▶ Run code"}</button>
+        {runner.busy && <button className="button" onClick={runner.stop}>■ Stop</button>}
         <ThemeToggle />
         <div className="profile-wrap">
           <button className="button profile-button" aria-expanded={profile} onClick={() => setProfile(!profile)}>Student ▾</button>
@@ -70,7 +82,6 @@ export function Workspace({ email }: { email: string }) {
         </div>
       </div>
     </header>
-    {notice && <div className="workspace-notice" role="status"><span>{notice}</span><button aria-label="Dismiss message" onClick={() => setNotice("")}>×</button></div>}
     <div className={`workspace-grid${sidebarOpen ? "" : " sidebar-closed"}`}>
       <aside id="homework-sidebar" className="homework-sidebar" hidden={!sidebarOpen} aria-labelledby="homework-heading">
         <header className="material-toolbar"><h2 id="homework-heading">Homework material</h2><button aria-label="Close homework material" className="sidebar-close" onClick={closeSidebar}>×</button></header>
@@ -80,7 +91,7 @@ export function Workspace({ email }: { email: string }) {
         <header className="editor-toolbar"><span>solution.py</span><span>Python 3</span></header>
         <div className="editor-area">
           <div className="code-surface">
-            <pre ref={highlight} aria-hidden="true" className="code-highlight">{code.split("\n").map((line, i) => <span className={`code-line${mentor.review?.lines.includes(i + 1) ? " code-line-error" : ""}`} key={i}><span className="line-number">{i + 1}</span><span className={/^\s*(def|for|if|return)\b/.test(line) ? "syntax-keyword" : ""}>{line || " "}</span></span>)}</pre>
+            <pre ref={highlight} aria-hidden="true" className="code-highlight">{code.split("\n").map((line, i) => <span className={`code-line${mentor.review?.lines.includes(i + 1) || runtimeErrorLine === i + 1 ? " code-line-error" : ""}`} key={i}><span className="line-number">{i + 1}</span><span className={/^\s*(def|for|if|return)\b/.test(line) ? "syntax-keyword" : ""}>{line || " "}</span></span>)}</pre>
             <textarea ref={editor} className="code-input" aria-label="Python code editor. Tab inserts four spaces; Shift Tab moves focus." placeholder="# Write your solution here" spellCheck={false} autoCapitalize="off" autoCorrect="off" value={code}
               onChange={(event) => { setCode(event.target.value); updateCursor(event.target); }}
               onSelect={(event) => updateCursor(event.currentTarget)} onKeyDown={editorKey}
@@ -91,7 +102,11 @@ export function Workspace({ email }: { email: string }) {
                 }
               }} />
           </div>
-          <footer className="editor-status"><span>Python 3.11 · UTF-8</span><span>Ln {cursor.line}, Col {cursor.column}</span></footer>
+          {consoleOpen && <PythonConsole runner={runner} input={programInput} onInputChange={setProgramInput}
+            sourceChanged={runSourceChanged} onClose={() => setConsoleOpen(false)} onGoToLine={goToLine} />}
+          <footer className="editor-status"><span>Python {runner.version || "3"} · UTF-8</span>
+            <button className="text-button" aria-expanded={consoleOpen} aria-controls="python-console" onClick={() => setConsoleOpen(!consoleOpen)}>{consoleOpen ? "Hide console" : "Console"}</button>
+            <span>Ln {cursor.line}, Col {cursor.column}</span></footer>
         </div>
       </section>
       <Mentor mentor={mentor} hasHomework={Boolean(homework.trim())} hasCode={Boolean(code.trim())} onGoToLine={goToLine} />
