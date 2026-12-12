@@ -19,10 +19,10 @@ export function LogoutButton() {
   }
   return (
     <div>
-      <button onClick={logout} disabled={pending} className="rounded-xl border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 disabled:opacity-60">
+      <button onClick={logout} disabled={pending} className="button">
         {pending ? "Signing out…" : "Sign out"}
       </button>
-      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
     </div>
   );
 }
