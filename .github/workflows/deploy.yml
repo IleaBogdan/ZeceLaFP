@@ -23,6 +23,7 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
       RENDER_SERVICE_NAME: ${{ vars.RENDER_SERVICE_NAME || 'zecelafp-api' }}
+      RENDER_OWNER_ID: ${{ vars.RENDER_OWNER_ID }}
       DEPLOY_BRANCH: master
       REPO_URL: https://github.com/${{ github.repository }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
