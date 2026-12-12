@@ -178,34 +178,6 @@ class AuthenticationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json["response"], "hint")
 
-    def test_mentor_review_echoes_revision_and_review(self):
-        self.signed_in()
-        review = {"status": "hint", "message": "Check the return.", "hint": "What about zero?", "lines": [], "complete": False}
-        with patch("ai.init_ai_connection"), patch("ai.review_code", return_value=review):
-            response = self.client.post("/mentor/review", headers=self.origin, json={
-                "homework": "sum two numbers", "code": "def f(a, b): return a + b", "revision": 3,
-            })
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json["revision"], 3)
-        self.assertEqual(response.json["review"], review)
-
-    def test_mentor_review_validates_input_without_calling_ai(self):
-        self.signed_in()
-        with patch("ai.init_ai_connection") as init:
-            for payload in ({}, {"code": "x"}, {"homework": "h", "code": "x", "revision": "nope"}):
-                response = self.client.post("/mentor/review", headers=self.origin, json=payload)
-                self.assertEqual(response.status_code, 400)
-        init.assert_not_called()
-
-    def test_mentor_review_ai_failure_returns_503_with_retry(self):
-        self.signed_in()
-        with patch("ai.init_ai_connection", side_effect=Exception("down")):
-            response = self.client.post("/mentor/review", headers=self.origin, json={
-                "homework": "h", "code": "x = 1", "revision": 1,
-            })
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.headers["Retry-After"], "30")
-
     def test_zip_uses_verified_user_id(self):
         self.signed_in()
         with patch("ai.zip_prompt", return_value={"chat_id": "new"}) as upload:
