@@ -1,6 +1,6 @@
 __pycache__
 node_modules
-
+.venv
 server/.env
 server/.env.*
 !server/.env.example
