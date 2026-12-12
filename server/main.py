@@ -3,6 +3,7 @@ import os
 from app import app
 import login
 import ai
+import documents
 import db
 
 @app.route('/')

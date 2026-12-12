@@ -8,4 +8,4 @@ from flask import Flask
 app=Flask("ZeceLaFP")
 
 app.config["APP_ORIGIN"] = os.environ.get("APP_ORIGIN", "http://localhost:3000").rstrip("/")
-app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024  # 20 MB file plus multipart overhead

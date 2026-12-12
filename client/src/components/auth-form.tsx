@@ -11,7 +11,7 @@ function destination() {
       return url.pathname + url.search;
     }
   }
-  return "/dashboard";
+  return "/workspace";
 }
 
 export function AuthForm({ initialMode = "login" }: { initialMode?: "login" | "register" }) {

@@ -34,11 +34,11 @@ function modules(fetchMock) {
 
 test("only the homepage and exact public assets bypass page authentication", async () => {
   const { proxy } = modules(() => assert.fail("No backend call without cookies"));
-  for (const path of ["/", "/?next=/dashboard", "/favicon.ico", "/_next/static/chunk.js"]) {
+  for (const path of ["/", "/?next=/workspace", "/favicon.ico", "/_next/static/chunk.js"]) {
     const response = await proxy(new NextRequest(`http://localhost:3000${path}`));
     assert.equal(response.headers.get("x-middleware-next"), "1");
   }
-  for (const path of ["/dashboard", "/courses", "/private.json", "/favicon.ico/private", "/file.svg-secret"]) {
+  for (const path of ["/workspace", "/courses", "/private.json", "/favicon.ico/private", "/file.svg-secret"]) {
     const response = await proxy(new NextRequest(`http://localhost:3000${path}`));
     assert.equal(response.status, 307);
     const destination = new URL(response.headers.get("location"));
@@ -55,7 +55,7 @@ test("a forged cookie cannot unlock a protected page", async () => {
     assert.equal(options.headers.cookie, "zecelafp_access=forged");
     return Response.json({ error: "unauthorized" }, { status: 401 });
   });
-  const response = await proxy(new NextRequest("http://localhost:3000/dashboard", {
+  const response = await proxy(new NextRequest("http://localhost:3000/workspace", {
     headers: { cookie: "zecelafp_access=forged; unrelated=private" },
   }));
   assert.ok(checked);
@@ -82,7 +82,7 @@ test("session rotation reaches both the browser and the current server render", 
     response.headers.append("Set-Cookie", "zecelafp_refresh=new-refresh; Path=/; HttpOnly; SameSite=Lax");
     return response;
   });
-  const response = await proxy(new NextRequest("http://localhost:3000/dashboard", {
+  const response = await proxy(new NextRequest("http://localhost:3000/workspace", {
     headers: { cookie: "zecelafp_access=expired; zecelafp_refresh=old; theme=light" },
   }));
   assert.equal(response.headers.get("x-middleware-next"), "1");
@@ -99,7 +99,7 @@ test("backend outages and malformed session responses fail closed", async () => 
     async () => Response.json({}),
   ]) {
     const { proxy } = modules(fetchMock);
-    const response = await proxy(new NextRequest("http://localhost:3000/dashboard", {
+    const response = await proxy(new NextRequest("http://localhost:3000/workspace", {
       headers: { cookie: "zecelafp_access=some-token" },
     }));
     assert.equal(response.status, 503);
@@ -159,10 +159,10 @@ test("verified users are redirected from all auth views and rotated cookies surv
     response.headers.append("Set-Cookie", "zecelafp_refresh=new-refresh; Path=/; HttpOnly");
     return response;
   });
-  for (const query of ["auth=login", "auth=register", "next=/dashboard", "confirmation=success", "confirmed=1", "auth=", "next=https://attacker.example"]) {
+  for (const query of ["auth=login", "auth=register", "next=/workspace", "confirmation=success", "confirmed=1", "auth=", "next=https://attacker.example"]) {
     const response = await proxy(new NextRequest(`http://localhost:3000/?${query}`, { headers: { cookie: "zecelafp_access=valid" } }));
     assert.equal(response.status, 307);
-    assert.equal(response.headers.get("location"), "http://localhost:3000/dashboard");
+    assert.equal(response.headers.get("location"), "http://localhost:3000/workspace");
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.equal(response.headers.getSetCookie().length, 2);
   }
@@ -175,7 +175,7 @@ test("guests and rejected sessions can open auth views without redirect loops", 
     return response;
   });
   for (const cookie of ["", "zecelafp_access=forged"]) {
-    for (const query of ["auth=login", "auth=register", "next=/dashboard", "confirmed=1"]) {
+    for (const query of ["auth=login", "auth=register", "next=/workspace", "confirmed=1"]) {
       const response = await proxy(new NextRequest(`http://localhost:3000/?${query}`, { headers: { cookie } }));
       assert.equal(response.headers.get("x-middleware-next"), "1");
       assert.equal(response.headers.get("location"), null);
@@ -199,4 +199,20 @@ test("auth views do not show a form when session verification is unavailable", a
     assert.equal(response.headers.get("x-middleware-next"), null);
     assert.equal(response.headers.get("location"), null);
   }
+});
+
+test("homework uploads preserve multipart data and require authentication", async () => {
+  const { POST, proxy } = modules(async (url, options) => {
+    assert.equal(url.pathname, "/documents/extract");
+    const form = await new Request("http://backend/documents/extract", { method: "POST", headers: options.headers, body: options.body }).formData();
+    assert.equal(form.get("file").name, "homework.md");
+    assert.equal(await form.get("file").text(), "# Homework");
+    return Response.json({ document: { name: "homework.md", type: "markdown", text: "# Homework" } });
+  });
+  const guest = await proxy(new NextRequest("http://localhost:3000/api/documents/extract", { method: "POST" }));
+  assert.equal(guest.status, 401);
+  const body = new FormData();
+  body.append("file", new Blob(["# Homework"]), "homework.md");
+  const response = await POST(new Request("http://localhost:3000/api/documents/extract", { method: "POST", body }), { params: Promise.resolve({ path: ["documents", "extract"] }) });
+  assert.equal(response.status, 200);
 });

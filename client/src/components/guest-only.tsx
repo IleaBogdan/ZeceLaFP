@@ -26,7 +26,7 @@ export function GuestOnly({ children }: { children: ReactNode }) {
         const data = await response.json();
         if (current.signal.aborted) return;
         if (!data.user?.id) throw new Error("Invalid session response");
-        window.location.replace("/dashboard");
+        window.location.replace("/workspace");
       } catch {
         if (!current.signal.aborted) setStatus("error");
       }

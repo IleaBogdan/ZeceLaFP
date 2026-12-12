@@ -1,7 +1,7 @@
 # Authentication
 
 The public landing page (`/`) contains email/password login and signup. All other
-pages require a verified Supabase Auth session. `/dashboard` is the first protected
+pages require a verified Supabase Auth session. `/workspace` is the first protected
 page. There is deliberately no separate public login page.
 
 ## Structure
@@ -138,7 +138,27 @@ npm run build
 ```
 
 Automated tests mock Supabase and do not send email or create accounts. For a live
-smoke test: visit `/dashboard` signed out (redirect), register, confirm email,
-sign in, reload `/dashboard`, sign out, then open `/dashboard` directly again.
+smoke test: visit `/workspace` signed out (redirect), register, confirm email,
+sign in, reload `/workspace`, sign out, then open `/workspace` directly again.
 Direct unauthenticated Flask requests to `/auth/me` and `/prompt` must return 401
 (POSTs also need the configured Origin).
+
+## Workspace documents
+
+`POST /api/documents/extract` forwards one multipart `file` to Flask's
+`POST /documents/extract`. It requires the existing session cookies and a valid
+Origin. The backend accepts `.md`, `.txt`, and `.pdf` (case-insensitive), decodes
+UTF-8/BOM-marked UTF-16 text, and extracts PDF text with `pypdf`.
+
+The response is `{ "document": { "name", "type", "size", "text", "page_count" } }`.
+`type` is `markdown`, `text`, or `pdf`; `size` is bytes and `page_count` is null
+for text files. The `text` field is available in Flask for subsequent processing
+and is returned to the workspace for preview. Markdown is displayed as plain
+text, without interpreting embedded HTML. This endpoint does not persist files
+or send their contents to an AI service; the current preview lasts until reload.
+
+Limits: one file per request, 20 MiB per file, 200 PDF pages, and 500,000 extracted
+characters. Flask/Next.js allow 21 MiB requests for multipart overhead. Unsupported
+formats return 415, unreadable/empty/password-protected or image-only PDFs and
+invalid text return 422, and oversized uploads return 413. OCR is not included.
+Install the updated `server/requirements.txt` and restart Flask after updating.

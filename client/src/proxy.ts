@@ -52,7 +52,7 @@ export async function proxy(request: NextRequest) {
     if (!data.user?.id) throw new Error("Invalid session response");
 
     if (isAuthView) {
-      const response = NextResponse.redirect(new URL("/dashboard", request.url));
+      const response = NextResponse.redirect(new URL("/workspace", request.url));
       response.headers.set("Cache-Control", "private, no-store");
       copySessionCookies(upstream, response.headers);
       return response;
