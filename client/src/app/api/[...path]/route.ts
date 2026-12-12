@@ -37,7 +37,7 @@ async function relay(
       headers,
       body: request.method === "GET" ? undefined : await request.arrayBuffer(),
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(
         route.backend.includes("prompt") ? 120_000 : 15_000,
       ),

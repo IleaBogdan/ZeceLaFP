@@ -49,6 +49,8 @@ add_env() {
 add_env GROQ_API_KEY "${GROQ_API_KEY:-}"
 add_env SUPABASE_URL "${SUPABASE_URL:-}"
 add_env SUPABASE_KEY "${SUPABASE_KEY:-}"
+add_env APP_ORIGIN "${APP_ORIGIN:-}"
+add_env APP_ORIGIN_EXTRA "${APP_ORIGIN_EXTRA:-}"
 
 echo "Checking Render API key..."
 render GET "${API}/owners?limit=1" >/dev/null
@@ -95,7 +97,7 @@ if [ -z "${SERVICE_ID}" ]; then
         runtime: "python",
         plan: "free",
         region: "frankfurt",
-        healthCheckPath: "/",
+        healthCheckPath: "/health",
         envSpecificDetails: {
           buildCommand: "pip install --upgrade pip && pip install -r requirements.txt",
           startCommand: "gunicorn main:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120"
@@ -122,6 +124,9 @@ else
 
   DETAILS=$(render GET "${API}/services/${SERVICE_ID}")
   SERVICE_URL=$(jq -r '.serviceDetails.url // .service.serviceDetails.url // empty' <<<"${DETAILS}")
+  render PATCH "${API}/services/${SERVICE_ID}" \
+    '{"serviceDetails":{"healthCheckPath":"/health"}}' >/dev/null \
+    || echo "::warning::Could not update the Render health check path to /health."
 fi
 
 SERVICE_URL="${SERVICE_URL:-https://${NAME}.onrender.com}"

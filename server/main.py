@@ -1,5 +1,5 @@
 #!/bin/python3
-from flask import Flask
+import os
 from app import app
 import login
 import ai
@@ -14,4 +14,4 @@ def foo():
     return "can foo now\n" 
 
 if __name__=='__main__':
-    app.run()
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "5001")))
