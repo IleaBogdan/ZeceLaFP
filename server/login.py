@@ -10,7 +10,7 @@ from app import app
 
 ACCESS_COOKIE = "zecelafp_access"
 REFRESH_COOKIE = "zecelafp_refresh"
-PUBLIC_ENDPOINTS = {"login", "register", "logout"}
+PUBLIC_ENDPOINTS = {"login", "register", "logout", "health"}
 
 
 def auth_client():
@@ -52,6 +52,9 @@ def unauthorized():
 def expected_origin():
     origin = app.config["APP_ORIGIN"].rstrip("/")
     allowed = {origin}
+    for extra in os.environ.get("APP_ORIGIN_EXTRA", "").split(","):
+        if extra.strip():
+            allowed.add(extra.strip().rstrip("/"))
     parsed = urlsplit(origin)
     # Permit the two equivalent local development URLs, on the same port only.
     if parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}:
