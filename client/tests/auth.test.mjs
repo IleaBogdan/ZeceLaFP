@@ -200,3 +200,35 @@ test("auth views do not show a form when session verification is unavailable", a
     assert.equal(response.headers.get("location"), null);
   }
 });
+
+test("document uploads forward multipart bytes, filename and session to Flask", async () => {
+  const { POST } = modules(async (url, options) => {
+    assert.equal(url.pathname, "/documents/extract");
+    assert.equal(options.headers.get("cookie"), "zecelafp_access=valid");
+    assert.equal(options.headers.get("origin"), "http://localhost:3000");
+    assert.match(options.headers.get("content-type"), /^multipart\/form-data; boundary=/);
+    const received = await new Request("http://backend/documents/extract", { method: "POST", headers: options.headers, body: options.body }).formData();
+    assert.equal(received.get("file").name, "assignment.md");
+    assert.equal(await received.get("file").text(), "# Temă\nCalculate the sum.");
+    return Response.json({ document: { name: "assignment.md", type: "markdown", text: "# Temă\nCalculate the sum." } });
+  });
+  const body = new FormData();
+  body.append("file", new Blob(["# Temă\nCalculate the sum."], { type: "text/markdown" }), "assignment.md");
+  const response = await POST(new Request("http://localhost:3000/api/documents/extract", {
+    method: "POST", body, headers: { origin: "http://localhost:3000", cookie: "zecelafp_access=valid" },
+  }), { params: Promise.resolve({ path: ["documents", "extract"] }) });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).document.type, "markdown");
+});
+
+test("document uploads require a session and reject oversized bodies before Flask", async () => {
+  const { proxy, POST } = modules(() => assert.fail("Must not contact backend"));
+  const guest = await proxy(new NextRequest("http://localhost:3000/api/documents/extract", { method: "POST" }));
+  assert.equal(guest.status, 401);
+  const request = new Request("http://localhost:3000/api/documents/extract", { method: "POST", headers: { "content-length": String(22 * 1024 * 1024) }, body: "too large" });
+  const response = await POST(request, { params: Promise.resolve({ path: ["documents", "extract"] }) });
+  assert.equal(response.status, 413);
+  const chunked = new Request("http://localhost:3000/api/documents/extract", { method: "POST", body: new Uint8Array(21 * 1024 * 1024 + 1) });
+  const chunkedResponse = await POST(chunked, { params: Promise.resolve({ path: ["documents", "extract"] }) });
+  assert.equal(chunkedResponse.status, 413);
+});
