@@ -25,16 +25,23 @@ export function copySessionCookies(upstream: Response, headers: Headers) {
 
 export function refreshedCookieHeader(original: string, upstream: Response) {
   const values = new Map(
-    original.split(";").filter(Boolean).map((part) => {
-      const separator = part.indexOf("=");
-      return [part.slice(0, separator).trim(), part.slice(separator + 1)] as const;
-    }),
+    original
+      .split(";")
+      .filter(Boolean)
+      .map((part) => {
+        const separator = part.indexOf("=");
+        return [
+          part.slice(0, separator).trim(),
+          part.slice(separator + 1),
+        ] as const;
+      }),
   );
   for (const cookie of upstream.headers.getSetCookie()) {
     const pair = cookie.split(";", 1)[0];
     const separator = pair.indexOf("=");
     const name = pair.slice(0, separator);
-    if (authCookieNames.includes(name)) values.set(name, pair.slice(separator + 1));
+    if (authCookieNames.includes(name))
+      values.set(name, pair.slice(separator + 1));
   }
   return [...values].map(([key, value]) => `${key}=${value}`).join("; ");
 }
