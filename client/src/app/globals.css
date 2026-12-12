@@ -85,7 +85,7 @@ pre,code { font-family:var(--font-plex),monospace; }
 .auth-header { height:104px; display:flex; align-items:center; justify-content:space-between; padding:0 52px 0 56px; }
 .auth-form { width:440px; max-width:calc(100% - 40px); margin:53px auto 0; }
 .auth-form h1 { font-size:32px; font-weight:700; line-height:39px; letter-spacing:-.5px; }
-.auth-description { font-size:15px; color:var(--muted); margin-top:9px; }
+.auth-description { font-size:15px; color:var(--muted); margin-block: 12px 24px; }
 .google-button { width:100%; min-height:48px; margin-top:31px; }
 .auth-divider { display:flex; align-items:center; gap:12px; color:var(--muted); font-size:12px; margin:27px 0 29px; }
 .auth-divider:before,.auth-divider:after { content:""; height:1px; background:var(--border); flex:1; }

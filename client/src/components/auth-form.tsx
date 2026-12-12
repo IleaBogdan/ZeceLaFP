@@ -51,7 +51,6 @@ export function AuthForm({ initialMode = "login" }: { initialMode?: "login" | "r
         <section className="auth-form">
             <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
             <p className="auth-description">{mode === "login" ? "Sign in to continue your learning." : "Start learning, one line at a time."}</p>
-            <div className="auth-divider"><span>or</span></div>
             <form onSubmit={submit}>
                 <div className="auth-field"><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="email" placeholder="you@university.edu" required maxLength={254} /></div>
                 <div className="auth-field"><div className="password-label"><label htmlFor="password">Password</label>{mode === "login" && <button type="button" className="text-button" onClick={() => setMessage("Password recovery is not available yet. Please contact your project administrator.")}>Forgot password?</button>}</div><input id="password" name="password" type="password" placeholder="Enter your password" required minLength={mode === "register" ? 8 : 1} maxLength={1024} autoComplete={mode === "login" ? "current-password" : "new-password"} />{mode === "register" && <small>At least 8 characters.</small>}</div>
