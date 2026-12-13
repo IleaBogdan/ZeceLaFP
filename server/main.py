@@ -6,6 +6,7 @@ import ai
 import documents
 import labs
 import mentor
+import practice
 import db
 
 @app.route('/')
