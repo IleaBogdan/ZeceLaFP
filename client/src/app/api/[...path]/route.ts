@@ -75,7 +75,7 @@ async function relay(
       headers,
       body,
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(
         route.backend.includes("prompt") || upload ? 120_000 : key.startsWith("mentor/") ? 45_000 : labPath ? 30_000 : 15_000,
       ),

@@ -7,6 +7,8 @@ import os
 import uuid
 import zipfile
 
+MODEL = "openai/gpt-oss-120b"
+
 
 @app.route("/new_chat", methods=["POST"])
 def new_chat():
@@ -69,6 +71,6 @@ def ask_ai(client, user_prompt):
                 "content": user_prompt,
             }
         ],
-        model="openai/gpt-oss-120b",
+        model=MODEL,
     )
     return chat_completion.choices[0].message.content
