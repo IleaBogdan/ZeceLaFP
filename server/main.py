@@ -4,6 +4,7 @@ from app import app
 import login
 import ai
 import documents
+import labs
 import mentor
 import db
 
