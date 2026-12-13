@@ -6,7 +6,7 @@ import type { useMentor } from "./use-mentor";
 import type { LabRun } from "@/lib/labs";
 import { MentorDiscussion } from "./mentor-discussion";
 
-export function Mentor({ mentor, hasHomework, hasCode, labId, labRevision, saved, currentRun, onRunChange, onGoToLine }: {
+export function Mentor({ mentor, hasHomework, hasCode, labId, labRevision, saved, currentRun, onRunChange, onShowReview, onGoToLine }: {
   mentor: ReturnType<typeof useMentor>;
   hasHomework: boolean;
   hasCode: boolean;
@@ -15,6 +15,7 @@ export function Mentor({ mentor, hasHomework, hasCode, labId, labRevision, saved
   saved: boolean;
   currentRun?: LabRun;
   onRunChange: (run: LabRun) => void;
+  onShowReview: (run: LabRun) => void;
   onGoToLine: (line: number) => void;
 }) {
   const [revealed, setRevealed] = useState(-1);
@@ -103,7 +104,7 @@ export function Mentor({ mentor, hasHomework, hasCode, labId, labRevision, saved
           aria-controls="mentor-options" onClick={() => setOptionsOpen(!optionsOpen)}>⚙</button>
         <button className="mentor-dismiss" aria-label="Collapse mentor" onClick={() => setExpanded(false)}>−</button>
       </div></header>
-      {complete && review ? <MentorDiscussion key={`${labId}:${labRevision}`} labId={labId} revision={labRevision} initialRun={currentRun} onRunChange={onRunChange} />
+      {complete && review ? <MentorDiscussion key={`${labId}:${labRevision}`} labId={labId} revision={labRevision} initialRun={currentRun} onRunChange={onRunChange} onShowReview={onShowReview} />
         : <div role="status" aria-live="polite" aria-atomic="true"><p>{message}</p></div>}
       {!!review?.lines.length && <div className="mentor-lines" aria-label="Lines to check">
         {review.lines.map((line) => <button key={line} onClick={() => onGoToLine(line)}>Line {line} ↗</button>)}
@@ -114,7 +115,7 @@ export function Mentor({ mentor, hasHomework, hasCode, labId, labRevision, saved
         <label htmlFor="mentor-interval">Review every <strong>{mentor.interval}s</strong></label>
         <input id="mentor-interval" type="range" min="5" max="60" step="5" value={mentor.interval}
           onChange={(event) => mentor.setIntervalSeconds(Number(event.target.value))} aria-label="Seconds between mentor reviews" />
-        <div className="mentor-timing"><span>{complete ? "Waiting for changes" : mentor.paused ? "Paused" : phase === "reviewing" ? "Checking…" : !hasHomework || !hasCode ? "Waiting for your code" : `Next check in ${seconds}s`}</span>
+        <div className="mentor-timing"><span>{complete ? "Waiting for changes" : mentor.paused ? "Paused" : phase === "reviewing" ? "Checking…" : !hasHomework || !hasCode ? "Waiting for your code" : mentor.retrySeconds > 0 ? `Server cooldown · retry in ${mentor.retrySeconds}s` : `Next check in ${seconds}s`}</span>
           {!complete && <button onClick={() => mentor.setPaused(!mentor.paused)}>{mentor.paused ? "Resume" : "Pause"}</button>}</div>
       </div>}
     </div>

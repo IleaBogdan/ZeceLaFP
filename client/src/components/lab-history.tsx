@@ -15,11 +15,12 @@ export function AnswerHistory({ run }: { run: LabRun }) {
   </div>;
 }
 
-export function LabHistory({ runs }: { runs: LabRun[] }) {
+export function LabHistory({ runs, onReview }: { runs: LabRun[]; onReview: (run: LabRun) => void }) {
   if (!runs.length) return <p className="material-empty">Your questions, answers and feedback will appear here after the mentor approves a solution.</p>;
   return <div className="lab-history">{runs.map((run) => <section key={run.id}>
     <h3>{run.completed_at ? "Completed discussion" : "Discussion in progress"}</h3>
     <small>{new Date(run.created_at).toLocaleString()} · Revision {run.revision}</small>
+    {run.completed_at && <button className="button lab-review-open" onClick={() => onReview(run)}>View lab review ↗</button>}
     <AnswerHistory run={run} />
     <details><summary>Saved solution</summary><pre className="document-text">{run.code}</pre></details>
     <a className="text-button" href={`/api/labs/${run.lab_id}/runs/${run.id}/file`} download>Download {run.homework.name}</a>

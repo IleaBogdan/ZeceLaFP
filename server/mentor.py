@@ -10,6 +10,9 @@ from flask import g, jsonify, request
 from groq import Groq, APIError, RateLimitError
 
 from app import app
+from labs import (LabError, get_lab, require_revision, save_review, discussion_run,
+                  save_turns, identifier, timestamp)
+from uuid import uuid4
 
 MAX_HOMEWORK = 30_000
 MAX_CODE = 20_000
@@ -29,7 +32,14 @@ placeholder, bug, syntax error, or uncertainty means complete is false. Complete
 Never claim tests passed or code was executed. Completion is your assessment from reading code.
 Return JSON only: status (good/hint/error), message (one short sentence, max 180 characters),
 hint (one question, max 320 characters; empty for good), lines (up to 3 existing 1-based line
-numbers of actual errors; empty unless status is error), complete (boolean). Do not invent line numbers.
+numbers of actual errors; empty unless status is error), complete (boolean),
+category (syntax/logic/types/runtime/edge_cases/requirements/other/none). Do not invent line numbers.
+For error, classify the main mistake: syntax for invalid Python grammar or indentation;
+logic for incorrect calculations, conditions or algorithm behavior; types for incompatible values
+or operations; runtime for likely exceptions such as undefined names or invalid indexing;
+edge_cases for failures limited to boundary inputs; requirements for implemented behavior that
+contradicts the homework; other only if none fits. Do not count unfinished work as a mistake.
+For good or hint use category none. Classification is based on reading, not running the code.
 For error, message names the concern without revealing the fix; hint helps investigate it.
 For good, acknowledge a concrete good choice, and use an empty hint. Use the homework's language.
 Do not use Markdown, backticks, code blocks, or HTML. Keep feedback kind, specific and brief.
@@ -40,11 +50,12 @@ REVIEW_SCHEMA = {
     "properties": {
         "status": {"type": "string", "enum": ["good", "hint", "error"]},
         "complete": {"type": "boolean"},
+        "category": {"type": "string", "enum": ["syntax", "logic", "types", "runtime", "edge_cases", "requirements", "other", "none"]},
         "message": {"type": "string"},
         "hint": {"type": "string"},
         "lines": {"type": "array", "items": {"type": "integer"}},
     },
-    "required": ["status", "complete", "message", "hint", "lines"],
+    "required": ["status", "complete", "message", "hint", "lines", "category"],
     "additionalProperties": False,
 }
 
@@ -86,9 +97,13 @@ def normalize_review(value, code):
         raise ValueError("Feedback contains code")
     if value["status"] != "good" and not hint.strip():
         raise ValueError("Missing hint")
+    category = value.get("category", "other" if value["status"] == "error" else "none")
+    if category not in ("syntax", "logic", "types", "runtime", "edge_cases", "requirements", "other", "none"):
+        raise ValueError("Invalid mistake category")
     count = len(code.split("\n"))
     valid_lines = sorted({line for line in lines if type(line) is int and 1 <= line <= count})[:3]
     return {"status": value["status"], "message": message.strip(),
+            "category": (category if category != "none" else "other") if value["status"] == "error" else "none",
             "complete": value.get("complete") is True and value["status"] == "good" and not lines,
             "hint": "" if value["status"] == "good" else hint.strip(),
             "lines": valid_lines if value["status"] == "error" else []}
@@ -125,6 +140,7 @@ def generate_review(homework, code):
     # A parser-confirmed error cannot be presented as good progress by the model.
     if syntax:
         review["status"] = "error"
+        review["category"] = "syntax"
         review["complete"] = False
         if syntax["line"] and 1 <= syntax["line"] <= len(code.split("\n")):
             review["lines"] = [syntax["line"]]
@@ -144,15 +160,21 @@ def mentor_review():
         return jsonify(error="Upload homework and write some code before requesting a review."), 400
     if len(homework) > MAX_HOMEWORK or len(code) > MAX_CODE:
         return jsonify(error="Mentor reviews support up to 30,000 homework characters and 20,000 code characters. Use a smaller homework file."), 422
+    lab = get_lab(data.get("lab_id"))
+    require_revision(lab, data.get("lab_revision"))
+    if code != lab["code"] or homework != (lab.get("homework") or {}).get("text", ""):
+        return jsonify(error="Save your latest code and homework before the review."), 409
     if not acquire_review(g.user.id):
         response = jsonify(error="A review is already running or was requested recently. Please wait.")
         response.headers["Retry-After"] = "5"
         return response, 429
     try:
-        return jsonify(review=generate_review(homework, code), revision=revision)
-    except RateLimitError:
-        response = jsonify(error="The mentor has reached its provider limit. Retrying in a minute.")
-        response.headers["Retry-After"] = "60"
+        review = generate_review(homework, code)
+        save_review(lab, review)
+        return jsonify(review=review, revision=revision)
+    except RateLimitError as error:
+        response = jsonify(error="The mentor provider requested a cooldown. Your review interval has not changed.")
+        response.headers["Retry-After"] = error.response.headers.get("retry-after", "5")
         return response, 429
     except (APIError, RuntimeError):
         return jsonify(error="The mentor is unavailable. Check the server's Groq configuration or try again shortly."), 503
@@ -193,72 +215,94 @@ DISCUSSION_SCHEMA = {
 }
 
 
+def generate_discussion(action, run, question="", answer=""):
+    history = [{"question": turn["question"], "answer": turn["attempts"][-1]["answer"],
+                "feedback": turn["attempts"][-1]["feedback"]}
+               for turn in run["turns"] if turn["attempts"] and turn["attempts"][-1]["assessment"] == "correct"]
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        raise RuntimeError("Mentor is not configured")
+    with Groq(api_key=api_key, timeout=35, max_retries=0) as client:
+        result = client.chat.completions.create(
+            model=os.environ.get("GROQ_MENTOR_MODEL", "openai/gpt-oss-120b"),
+            messages=[{"role": "system", "content": DISCUSSION_PROMPT},
+                      {"role": "user", "content": json.dumps({
+                          "action": action, "homework": run["homework"]["text"], "code": run["code"],
+                          "history": history, "question_number": len(history) + 1,
+                          "question": question, "answer": answer,
+                      }, ensure_ascii=False)}],
+            response_format={"type": "json_schema", "json_schema": {
+                "name": "mentor_discussion", "strict": True, "schema": DISCUSSION_SCHEMA}},
+            temperature=0.2, max_completion_tokens=2048,
+        )
+    if not result.choices or result.choices[0].finish_reason != "stop":
+        raise ValueError("Incomplete discussion response")
+    value = json.loads(result.choices[0].message.content or "")
+    if not isinstance(value, dict):
+        raise ValueError("Invalid discussion response")
+    for field, limit in (("question", 320), ("feedback", 500)):
+        text = value.get(field)
+        if not isinstance(text, str) or len(text) > limit or re.search(r"[`{}]|</?\w|\bdef\s+\w+\(", text):
+            raise ValueError("Invalid discussion prose")
+    if action == "question":
+        if value.get("assessment") != "question" or not value["question"].strip():
+            raise ValueError("Missing question")
+    elif value.get("assessment") not in ("correct", "partial", "incorrect") or not value["feedback"].strip():
+        raise ValueError("Missing feedback")
+    return value
+
+
 @app.post("/mentor/discuss")
 def mentor_discuss():
     data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(error="Send the homework, code and your answer as JSON."), 400
-    action = data.get("action")
-    homework, code = data.get("homework"), data.get("code")
-    history = data.get("history", [])
-    question, answer = data.get("question", ""), data.get("answer", "")
-    if not isinstance(action, str) or action not in {"question", "answer"} or not isinstance(homework, str) or not homework.strip() or not isinstance(code, str) or not code.strip():
-        return jsonify(error="Homework, code and a valid discussion action are required."), 400
-    if len(homework) > MAX_HOMEWORK or len(code) > MAX_CODE:
-        return jsonify(error="The homework or code is too long for a mentor discussion."), 422
-    if not isinstance(history, list) or len(history) > 2:
-        return jsonify(error="Invalid discussion history."), 400
-    for turn in history:
-        if not isinstance(turn, dict) or set(turn) != {"question", "answer", "feedback"}:
-            return jsonify(error="Invalid discussion history."), 400
-        for field, limit in (("question", 320), ("answer", 2000), ("feedback", 500)):
-            if not isinstance(turn[field], str) or not turn[field].strip() or len(turn[field]) > limit:
-                return jsonify(error="Invalid discussion history."), 400
-    if not isinstance(question, str) or not isinstance(answer, str) or len(question) > 320 or len(answer) > 2000:
-        return jsonify(error="Keep your answer within 2,000 characters."), 400
-    if action == "answer" and (not question.strip() or not answer.strip()):
-        return jsonify(error="Write an answer to the current question first."), 400
+    if not isinstance(data, dict) or data.get("action") not in ("question", "answer"):
+        return jsonify(error="Choose a question or submit an answer."), 400
+    action = data["action"]
+    lab = get_lab(data.get("lab_id"))
+    require_revision(lab, data.get("revision"))
+    if not (lab.get("review") or {}).get("complete"):
+        raise LabError("Finish your solution and wait for the mentor review first.", 409)
+    run = discussion_run(lab)
+    turns = run["turns"]
+    current = turns[-1] if turns else None
+    if run["completed_at"]:
+        return jsonify(run=run)
+    if action == "question" and current and (not current["attempts"] or current["attempts"][-1]["assessment"] != "correct"):
+        return jsonify(run=run)
+    if action == "answer":
+        answer = data.get("answer")
+        attempt_id = identifier(data.get("attempt_id"))
+        if not attempt_id or not isinstance(answer, str) or not answer.strip() or len(answer) > 2000:
+            return jsonify(error="Write an answer of up to 2,000 characters."), 400
+        if not current or data.get("question_id") != current["id"]:
+            raise LabError("This question has changed. Reopen the lab to continue.", 409)
+        if any(attempt["id"] == attempt_id for attempt in current["attempts"]):
+            return jsonify(run=run)
+        if current["attempts"] and current["attempts"][-1]["assessment"] == "correct":
+            return jsonify(run=run)
+        if len(current["attempts"]) >= 50:
+            raise LabError("This question has reached its answer limit.", 422)
     key = f"discussion:{g.user.id}"
     if not acquire_review(key, interval=1):
         response = jsonify(error="The mentor is already responding. Try again in a moment.")
         response.headers["Retry-After"] = "1"
         return response, 429
     try:
-        api_key = os.environ.get("GROQ_API_KEY")
-        if not api_key:
-            raise RuntimeError("Mentor is not configured")
-        with Groq(api_key=api_key, timeout=35, max_retries=0) as client:
-            result = client.chat.completions.create(
-                model=os.environ.get("GROQ_MENTOR_MODEL", "openai/gpt-oss-120b"),
-                messages=[{"role": "system", "content": DISCUSSION_PROMPT},
-                          {"role": "user", "content": json.dumps({
-                              "action": action, "homework": homework, "code": code,
-                              "history": history, "question_number": len(history) + 1,
-                              "question": question, "answer": answer,
-                          }, ensure_ascii=False)}],
-                response_format={"type": "json_schema", "json_schema": {
-                    "name": "mentor_discussion", "strict": True, "schema": DISCUSSION_SCHEMA}},
-                temperature=0.2, max_completion_tokens=2048,
-            )
-        if not result.choices or result.choices[0].finish_reason != "stop":
-            raise ValueError("Incomplete discussion response")
-        turn = json.loads(result.choices[0].message.content or "")
-        if not isinstance(turn, dict):
-            raise ValueError("Invalid discussion response")
-        for field, limit in (("question", 320), ("feedback", 500)):
-            text = turn.get(field)
-            if not isinstance(text, str) or len(text) > limit or re.search(r"[`{}]|</?\w|\bdef\s+\w+\(", text):
-                raise ValueError("Invalid discussion prose")
         if action == "question":
-            if turn.get("assessment") != "question" or not turn["question"].strip():
-                raise ValueError("Missing question")
-            return jsonify(question=turn["question"].strip(), assessment="question", feedback="")
-        if turn.get("assessment") not in {"correct", "partial", "incorrect"} or not turn["feedback"].strip():
-            raise ValueError("Missing feedback")
-        return jsonify(question="", assessment=turn["assessment"], feedback=turn["feedback"].strip())
-    except RateLimitError:
-        response = jsonify(error="The mentor has reached its provider limit. Try again in a minute.")
-        response.headers["Retry-After"] = "60"
+            if len(turns) >= 3:
+                return jsonify(run=run)
+            result = generate_discussion(action, run)
+            turns.append({"id": str(uuid4()), "question": result["question"].strip(), "attempts": []})
+        else:
+            result = generate_discussion(action, run, current["question"], answer.strip())
+            current["attempts"].append({
+                "id": attempt_id, "answer": answer.strip(), "assessment": result["assessment"],
+                "feedback": result["feedback"].strip(), "created_at": timestamp(),
+            })
+        return jsonify(run=save_turns(run, turns))
+    except RateLimitError as error:
+        response = jsonify(error="The mentor has reached its provider limit. Please retry after the cooldown.")
+        response.headers["Retry-After"] = error.response.headers.get("retry-after", "5")
         return response, 429
     except (APIError, RuntimeError):
         return jsonify(error="The mentor is unavailable. Please try again shortly."), 503

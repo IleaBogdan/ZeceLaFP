@@ -42,9 +42,10 @@ async function relay(
 ) {
   const { path } = await context.params;
   const key = path.join("/");
-  const labPath = /^labs(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/(?:homework|file|runs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/file))?)?$/i.test(key);
+  const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  const labPath = new RegExp(`^labs(?:/${uuid}(?:/(?:homework|file|runs/${uuid}/(?:file|review(?:/${uuid})?)))?)?$`, "i").test(key);
   const labMethods = key === "labs" ? ["GET", "POST"] : key.endsWith("/homework") ? ["POST"]
-    : key.endsWith("/file") ? ["GET"] : ["GET", "PUT"];
+    : key.endsWith("/file") || key.includes("/runs/") ? ["GET"] : ["GET", "PUT"];
   if (labPath && !labMethods.includes(request.method)) {
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: labMethods.join(", ") } });
   }

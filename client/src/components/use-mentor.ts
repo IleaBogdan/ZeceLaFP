@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Lab } from "@/lib/labs";
-import { createMentorLoop, initialMentorState } from "@/lib/mentor";
+import { createMentorLoop, DEFAULT_REVIEW_INTERVAL, initialMentorState } from "@/lib/mentor";
 
 export function useMentor(code: string, homework: string, lab: Lab, enabled: boolean) {
   const router = useRouter();
   const [state, setState] = useState(initialMentorState);
-  const [interval, setIntervalSeconds] = useState(10);
+  const [interval, setIntervalSeconds] = useState(DEFAULT_REVIEW_INTERVAL);
   const [paused, setPaused] = useState(false);
   const loop = useRef<ReturnType<typeof createMentorLoop> | null>(null);
   const revision = useRef(0);
