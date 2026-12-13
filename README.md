@@ -8,6 +8,9 @@ without giving it away.
 
 Live at [zecelafp.ileab.com](https://zecelafp.ileab.com).
 
+Pitch:
+[Pitch](https://www.canva.com/design/DAHdg0Zj8NU/Xso0km94xj1OF0zwdgxTxg/edit).
+
 ## Contributors
 
 Team **CapDeUsa**
