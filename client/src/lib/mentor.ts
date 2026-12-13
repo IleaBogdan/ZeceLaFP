@@ -10,12 +10,15 @@ export type Snapshot = { homework: string; code: string; revision: number; lab_i
 export type MentorState = {
   phase: "idle" | "waiting" | "reviewing" | "paused" | "error" | "complete";
   seconds: number;
+  retrySeconds: number;
   error: string;
   review: (MentorReview & { revision: number; receivedAt: number }) | null;
 };
 
+export const DEFAULT_REVIEW_INTERVAL = 5;
+
 export const initialMentorState: MentorState = {
-  phase: "idle", seconds: 10, error: "", review: null,
+  phase: "idle", seconds: DEFAULT_REVIEW_INTERVAL, retrySeconds: 0, error: "", review: null,
 };
 
 export function parseReview(value: unknown, lineCount: number): MentorReview {
@@ -45,7 +48,7 @@ export function createMentorLoop(options: {
   const fetcher = options.fetcher ?? fetch;
   let state: MentorState = { ...initialMentorState };
   let snapshot: Snapshot = { homework: "", code: "", revision: 0 };
-  let seconds = 10;
+  let seconds = DEFAULT_REVIEW_INTERVAL;
   let deadline = now() + seconds * 1000;
   let blockedUntil = 0;
   let lastReviewed = -1;
@@ -56,6 +59,17 @@ export function createMentorLoop(options: {
 
   const ready = () => Boolean(snapshot.homework.trim() && snapshot.code.trim());
   const complete = () => state.review?.complete === true && state.review.revision === snapshot.revision;
+  const retryRemaining = () => Math.max(0, Math.ceil((blockedUntil - now()) / 1000));
+  function retryDelay(response: Response) {
+    const header = response.headers.get("Retry-After")?.trim();
+    if (header) {
+      const numeric = Number(header);
+      if (Number.isFinite(numeric) && numeric >= 0) return Math.max(1000, numeric * 1000);
+      const date = Date.parse(header);
+      if (Number.isFinite(date)) return Math.max(1000, date - now());
+    }
+    return seconds * 1000;
+  }
   function startTimer() {
     if (!stopped && timer === null) timer = setInterval(() => { void tick(); }, 1000);
   }
@@ -74,13 +88,15 @@ export function createMentorLoop(options: {
     if (complete()) { stopTimer(); return; }
     if (paused || options.isVisible?.() === false) {
       deadline = now() + seconds * 1000;
-      emit({ phase: "paused", seconds });
+      emit({ phase: "paused", seconds, retrySeconds: 0 });
       return;
     }
-    if (!ready()) { emit({ phase: "idle", seconds }); return; }
+    if (!ready()) { emit({ phase: "idle", seconds, retrySeconds: 0 }); return; }
     if (active) { emit({ phase: "reviewing" }); return; }
-    const remaining = Math.max(0, Math.ceil((Math.max(deadline, blockedUntil) - now()) / 1000));
-    emit({ seconds: remaining, phase: state.error ? "error" : "waiting" });
+    const retrySeconds = retryRemaining();
+    if (retrySeconds > 0) { emit({ phase: "error", seconds, retrySeconds }); return; }
+    const remaining = Math.max(0, Math.ceil((deadline - now()) / 1000));
+    emit({ seconds: remaining, retrySeconds: 0, phase: state.error ? "error" : "waiting" });
     if (remaining > 0) return;
     deadline = now() + seconds * 1000;
     // Reuse a review for unchanged code, instead of paying for duplicate AI calls.
@@ -88,7 +104,7 @@ export function createMentorLoop(options: {
     const sent = { ...snapshot };
     const controller = new AbortController();
     active = controller;
-    emit({ phase: "reviewing", error: "" });
+    emit({ phase: "reviewing", error: "", retrySeconds: 0 });
     try {
       const response = await fetcher("/api/mentor/review", {
         method: "POST",
@@ -99,22 +115,28 @@ export function createMentorLoop(options: {
       if (stopped || controller.signal.aborted) return;
       if (response.status === 401) { paused = true; options.onUnauthorized(); return; }
       const data = await response.json();
+      if (response.status === 429 || response.status === 503 && response.headers.has("Retry-After")) {
+        blockedUntil = now() + retryDelay(response);
+        emit({ seconds, retrySeconds: retryRemaining(), error: typeof data.error === "string"
+          ? data.error : "The server requested a cooldown before the next review." });
+        return;
+      }
       if (snapshot.revision !== sent.revision || paused || options.isVisible?.() === false) return;
       if (!response.ok) {
-        const retry = Number(response.headers.get("Retry-After"));
-        blockedUntil = now() + Math.max(5, Math.min(300, retry || (response.status === 409 ? seconds : 60))) * 1000;
-        emit({ error: typeof data.error === "string" ? data.error : "The mentor is unavailable. Retrying shortly." });
+        deadline = now() + seconds * 1000;
+        emit({ seconds, retrySeconds: 0, error: typeof data.error === "string" ? data.error : "The mentor is unavailable. Retrying shortly." });
         return;
       }
       if (data.revision !== sent.revision) throw new Error("The review did not match your code. Retrying shortly.");
       const review = parseReview(data.review, sent.code.split("\n").length);
       lastReviewed = sent.revision;
-      emit({ review: { ...review, revision: sent.revision, receivedAt: now() }, error: "" });
+      blockedUntil = 0;
+      emit({ review: { ...review, revision: sent.revision, receivedAt: now() }, error: "", retrySeconds: 0 });
       if (review.complete) stopTimer();
     } catch (error) {
       if (!stopped && !controller.signal.aborted && snapshot.revision === sent.revision) {
-        blockedUntil = Math.max(blockedUntil, now() + 60_000);
-        if (snapshot.revision === sent.revision) emit({ error: error instanceof Error && error.name !== "TimeoutError"
+        deadline = now() + seconds * 1000;
+        emit({ seconds, retrySeconds: 0, error: error instanceof Error && error.name !== "TimeoutError"
           ? error.message : "The mentor timed out. Retrying shortly." });
       }
     } finally {
@@ -131,7 +153,7 @@ export function createMentorLoop(options: {
       const reset = complete() || next.homework !== snapshot.homework || !ready();
       snapshot = { ...next };
       if (reset) deadline = now() + seconds * 1000;
-      emit({ review: null, error: "", seconds: reset ? seconds : state.seconds,
+      emit({ review: null, error: retryRemaining() > 0 ? state.error : "", retrySeconds: retryRemaining(), seconds: reset ? seconds : state.seconds,
         phase: active ? "reviewing" : paused ? "paused" : ready() ? "waiting" : "idle" });
       if (restored) {
         lastReviewed = next.revision;
@@ -141,9 +163,9 @@ export function createMentorLoop(options: {
       if (complete()) stopTimer(); else startTimer();
     },
     setSeconds(value: number) {
-      seconds = Math.max(5, Math.min(60, Math.round(value) || 10));
+      seconds = Number.isFinite(value) ? Math.max(5, Math.min(60, Math.round(value))) : DEFAULT_REVIEW_INTERVAL;
       deadline = now() + seconds * 1000;
-      emit({ seconds: complete() ? 0 : seconds });
+      emit({ seconds: complete() ? 0 : seconds, retrySeconds: complete() ? 0 : retryRemaining() });
     },
     setPaused(value: boolean) {
       paused = value;

@@ -38,3 +38,20 @@ export async function labRequest<T>(path: string, options: RequestInit = {}): Pr
 export function jsonRequest(method: string, data: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
 }
+
+export type MistakeCategory = "syntax" | "logic" | "types" | "runtime" | "edge_cases" | "requirements" | "other";
+export type ReviewEvent = {
+  id: string; revision: number; status: "good" | "hint" | "error";
+  category: MistakeCategory | "none"; message: string; hint: string; lines: number[];
+  complete: boolean; created_at: string;
+};
+export type ReviewSnapshot = ReviewEvent & { code: string };
+export type LabReviewReport = {
+  run: LabRun; events: ReviewEvent[];
+  categories: { id: MistakeCategory; label: string; count: number; practice: string }[];
+  most_frequent: MistakeCategory[];
+  summary: {
+    recorded_checks: number; flagged_checks: number; guidance_checks: number; positive_checks: number;
+    questions: number; answer_attempts: number; first_try_answers: number;
+  };
+};

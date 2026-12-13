@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSavedLab } from "./use-saved-lab";
 import { LabHistory } from "./lab-history";
+import { LabReview } from "./lab-review";
 import type { Lab, LabRun } from "@/lib/labs";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { ThemeToggle } from "./theme-toggle";
@@ -20,11 +21,16 @@ export function Workspace({ email, initialLab, initialRuns }: { email: string; i
   const { lab, code, setCode } = savedLab;
   const homework = lab.homework?.text ?? "";
   const [runs, setRuns] = useState(initialRuns);
+  const [reviewRun, setReviewRun] = useState<LabRun | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const mentor = useMentor(lab.code, homework, lab, !savedLab.uploading);
+  const solutionApproved = savedLab.saved && mentor.review?.complete === true;
   const currentRun = runs.find(run => run.revision === lab.revision);
-  const updateRun = (run: LabRun) => setRuns(current => [run, ...current.filter(item => item.id !== run.id)]);
+  const updateRun = (run: LabRun) => {
+    if (run.completed_at && !runs.find(item => item.id === run.id)?.completed_at) setReviewRun(run);
+    setRuns(current => [run, ...current.filter(item => item.id !== run.id)]);
+  };
   async function leave(path: string) {
     try { await savedLab.save(); router.push(path); } catch { /* Save error remains visible. */ }
   }
@@ -107,7 +113,7 @@ export function Workspace({ email, initialLab, initialRuns }: { email: string; i
         <header className="material-toolbar"><h2 id="homework-heading">{historyOpen ? "Saved answers" : "Homework material"}</h2><button aria-label="Close homework material" className="sidebar-close" onClick={closeSidebar}>×</button></header>
         <div className="lab-sidebar-tabs"><button className="text-button" aria-pressed={!historyOpen} onClick={() => setHistoryOpen(false)}>Homework</button>
           <button className="text-button" aria-pressed={historyOpen} onClick={() => setHistoryOpen(true)}>Answers ({runs.length})</button></div>
-        {historyOpen ? <LabHistory runs={runs} /> : <HomeworkMaterial labId={lab.id} fileVersion={lab.homework_path} material={lab.homework}
+        {historyOpen ? <LabHistory runs={runs} onReview={setReviewRun} /> : <HomeworkMaterial labId={lab.id} fileVersion={lab.homework_path} material={lab.homework}
           uploading={savedLab.uploading} onUpload={savedLab.upload} />}
       </aside>
       <section className="editor-panel" aria-label="Code editor">
@@ -117,7 +123,10 @@ export function Workspace({ email, initialLab, initialRuns }: { email: string; i
         </div></header>
         <div className="editor-area">
           <div className="code-surface">
-            <pre ref={highlight} aria-hidden="true" className="code-highlight">{code.split("\n").map((line, i) => <span className={`code-line${mentor.review?.lines.includes(i + 1) || runtimeErrorLine === i + 1 ? " code-line-error" : ""}`} key={i}><span className="line-number">{i + 1}</span><span className={/^\s*(def|for|if|return)\b/.test(line) ? "syntax-keyword" : ""}>{line || " "}</span></span>)}</pre>
+            <pre ref={highlight} aria-hidden="true" className="code-highlight">{code.split("\n").map((line, i) => {
+              const hasError = (savedLab.saved && mentor.review?.lines.includes(i + 1)) || runtimeErrorLine === i + 1;
+              return <span className={`code-line${hasError ? " code-line-error" : solutionApproved ? " code-line-success" : ""}`} key={i}><span className="line-number">{i + 1}</span><span className={/^\s*(def|for|if|return)\b/.test(line) ? "syntax-keyword" : ""}>{line || " "}</span></span>;
+            })}</pre>
             <textarea ref={editor} className="code-input" aria-label="Python code editor. Tab inserts four spaces; Shift Tab moves focus." placeholder="# Write your solution here" maxLength={20000} disabled={savedLab.uploading} spellCheck={false} autoCapitalize="off" autoCorrect="off" value={code}
               onChange={(event) => { setCode(event.target.value); updateCursor(event.target); }}
               onSelect={(event) => updateCursor(event.currentTarget)} onKeyDown={editorKey}
@@ -135,7 +144,8 @@ export function Workspace({ email, initialLab, initialRuns }: { email: string; i
             <span>Ln {cursor.line}, Col {cursor.column}</span></footer>
         </div>
       </section>
-      <Mentor mentor={mentor} hasHomework={Boolean(homework.trim())} hasCode={Boolean(code.trim())} labId={lab.id} labRevision={lab.revision} saved={savedLab.saved} currentRun={currentRun} onRunChange={updateRun} onGoToLine={goToLine} />
+      <Mentor mentor={mentor} hasHomework={Boolean(homework.trim())} hasCode={Boolean(code.trim())} labId={lab.id} labRevision={lab.revision} saved={savedLab.saved} currentRun={currentRun} onRunChange={updateRun} onShowReview={setReviewRun} onGoToLine={goToLine} />
     </div>
+    {reviewRun && <LabReview key={reviewRun.id} run={reviewRun} title={lab.title} onClose={() => setReviewRun(null)} />}
   </main>;
 }

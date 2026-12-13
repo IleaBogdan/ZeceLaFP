@@ -6,8 +6,9 @@ import { AnswerHistory } from "./lab-history";
 
 type DiscussionRequest = { action: "question" | "answer"; question_id?: string; answer?: string; attempt_id?: string };
 
-export function MentorDiscussion({ labId, revision, initialRun, onRunChange }: {
+export function MentorDiscussion({ labId, revision, initialRun, onRunChange, onShowReview }: {
   labId: string; revision: number; initialRun?: LabRun; onRunChange: (run: LabRun) => void;
+  onShowReview: (run: LabRun) => void;
 }) {
   const [run, setRun] = useState<LabRun | null>(initialRun ?? null);
   const [answer, setAnswer] = useState(initialRun?.turns.at(-1)?.attempts.at(-1)?.answer ?? "");
@@ -61,6 +62,7 @@ export function MentorDiscussion({ labId, revision, initialRun, onRunChange }: {
 
   if (run?.completed_at) return <div className="mentor-discussion">
     <p role="status">Lab completed. Your answers and feedback are saved.</p>
+    <button className="button mentor-hint" onClick={() => onShowReview(run)}>View lab review ↗</button>
     <AnswerHistory run={run} />
   </div>;
 
