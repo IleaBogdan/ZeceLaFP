@@ -44,12 +44,17 @@ async function relay(
   const key = path.join("/");
   const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   const labPath = new RegExp(`^labs(?:/${uuid}(?:/(?:homework|file|runs/${uuid}/(?:file|review(?:/${uuid})?)))?)?$`, "i").test(key);
+  const practicePath = new RegExp(`^practice-tests(?:/${uuid}(?:/(?:answers|problem))?)?$`, "i").test(key);
+  const practiceMethods = key === "practice-tests" ? ["GET", "POST"] : /\/(?:answers|problem)$/.test(key) ? ["POST"] : ["GET"];
+  if (practicePath && !practiceMethods.includes(request.method)) {
+    return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: practiceMethods.join(", ") } });
+  }
   const labMethods = key === "labs" ? ["GET", "POST"] : key.endsWith("/homework") ? ["POST"]
     : key.endsWith("/file") || key.includes("/runs/") ? ["GET"] : ["GET", "PUT"];
   if (labPath && !labMethods.includes(request.method)) {
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: labMethods.join(", ") } });
   }
-  const route = labPath ? { method: request.method, backend: `/${key}` }
+  const route = labPath || practicePath ? { method: request.method, backend: `/${key}` }
     : Object.hasOwn(routes, key) ? routes[key] : undefined;
   const upload = key === "documents/extract" || labPath && key.endsWith("/homework");
   if (!route) return Response.json({ error: "Not found" }, { status: 404 });
@@ -77,7 +82,7 @@ async function relay(
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(
-        route.backend.includes("prompt") || upload ? 120_000 : key.startsWith("mentor/") ? 45_000 : labPath ? 30_000 : 15_000,
+        route.backend.includes("prompt") || upload ? 120_000 : practicePath ? (request.method === "POST" ? 90_000 : 30_000) : key.startsWith("mentor/") ? 45_000 : labPath ? 30_000 : 15_000,
       ),
     });
     const responseHeaders = new Headers({

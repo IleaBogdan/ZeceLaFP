@@ -64,4 +64,22 @@ values ('zecelafp-homework', 'zecelafp-homework', false, 20971520,
         array['text/plain', 'text/markdown', 'application/pdf'])
 on conflict (id) do nothing;
 
+create table if not exists public.practice_tests (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    title text not null,
+    focus text not null,
+    sources jsonb not null,
+    questions jsonb not null check (jsonb_array_length(questions) = 3),
+    problem jsonb not null,
+    answers jsonb not null default '[]'::jsonb check (jsonb_array_length(answers) <= 3),
+    version integer not null default 0,
+    lab_id uuid references public.labs(id) on delete set null,
+    created_at timestamptz not null default now()
+);
+create index if not exists practice_tests_owner_created_idx on public.practice_tests(user_id, created_at desc);
+alter table public.practice_tests enable row level security;
+revoke all on public.practice_tests from anon, authenticated;
+grant select, insert, update, delete on public.practice_tests to service_role;
+
 commit;
